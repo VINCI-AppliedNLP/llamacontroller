@@ -71,6 +71,18 @@ Edit the configuration files in `config/` directory to match your system:
 python run.py
 ```
 
+The web server binds `0.0.0.0:3000` by default. To change the host or port, set
+environment variables before starting (they override the defaults only):
+
+```powershell
+$env:LLAMACONTROLLER_HOST = "127.0.0.1"
+$env:LLAMACONTROLLER_PORT = "8080"
+python run.py
+```
+
+`PORT` is also honored as a fallback when `LLAMACONTROLLER_PORT` is not set, but
+`LLAMACONTROLLER_PORT` wins. Invalid values abort startup with an error.
+
 ### 6. Access Web UI
 
 Open your browser and navigate to: `http://localhost:3000`

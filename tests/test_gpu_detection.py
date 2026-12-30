@@ -4,12 +4,25 @@ GPU detection tests.
 Tests for GPU detection functionality including mock GPU support.
 """
 
+import sys
 import pytest
 from pathlib import Path
 
 from llamacontroller.core.config import ConfigManager
 from llamacontroller.core.gpu_detector import GpuDetector
 from llamacontroller.models.gpu import GpuState
+
+
+@pytest.fixture(autouse=True)
+def _mock_gpu_only(monkeypatch):
+    """Never query the machine's GPUs or processes."""
+    monkeypatch.delenv("NVIDIA_SMI_MOCK_FILE", raising=False)
+    monkeypatch.setattr(GpuDetector, "_get_user_for_pid", lambda self, pid: None)
+    if sys.platform != "win32":
+        # The detector only picks up tests/mock/nvidia-smi.bat on Windows.
+        output = (Path(__file__).parent / "mock" / "gpu_output.txt").read_text(encoding="utf-8")
+        monkeypatch.setattr(GpuDetector, "_run_nvidia_smi", lambda self: output)
+
 
 class TestGpuDetector:
     """Test GpuDetector core functionality."""
@@ -58,9 +71,9 @@ class TestMockGpuDetection:
         assert mock_dir.exists(), "Mock directory should exist"
         assert mock_nvidia_smi.exists(), "Mock nvidia-smi.bat should exist"
     
-    def test_detection_with_config(self):
+    def test_detection_with_config(self, config_dir):
         """Test GPU detection works with configuration."""
-        config_manager = ConfigManager()
+        config_manager = ConfigManager(config_dir=config_dir)
         llama_config = config_manager.load_llama_cpp_config()
         
         detector = GpuDetector(

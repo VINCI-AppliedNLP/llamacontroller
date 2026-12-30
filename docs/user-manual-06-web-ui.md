@@ -30,6 +30,23 @@ LlamaController provides a user-friendly Web UI for managing models, GPUs, token
 - Navigate to the "Tokens" page to create, view, or revoke API tokens
 - Use tokens for authenticating API requests
 
+## Scheduled Shutdown Windows
+
+Use the "Windows" page (`/windows`, admin only) to unload all models automatically during a time slot and reload them afterwards (for example, to free GPUs overnight). The dashboard also lists the next pending windows.
+
+- **Create Window**: choose a recurrence and times (server local time).
+  - *One-shot*: absolute start and end; start must be in the future and within 30 days.
+  - *Daily*: `HH:MM` start and end (end earlier than start means it ends the next day).
+  - *Weekly*: same, plus a weekday.
+  - Start and end must differ; an identical pending/active window is rejected as a duplicate.
+- **At start**: every currently loaded model is unloaded, and its model and GPU are remembered.
+- **At end**: exactly those models are reloaded on their original GPUs (models already running are skipped). The scheduler checks every 5 seconds, so actions happen within a few seconds of the set time.
+- **Statuses**: `pending` (waiting), `active` (models are shut down), `expired` (finished one-shot), `cancelled`. Recurring windows return to `pending` after each reload.
+- **Cancel / disable**: only *pending* windows can be cancelled (kept in history as `cancelled`) or enabled/disabled (`PATCH /api/v1/windows/{id}`). An `active` window cannot be cancelled; it ends at its end time and reloads the models.
+- **Failures**: if an unload or reload fails, the error is shown on the window. A recurring window that fails 3 occurrences in a row is cancelled automatically; a one-shot window still expires.
+- The server must be running at the end time for models to be reloaded.
+- API: `GET/POST /api/v1/windows`, `GET/PATCH/DELETE /api/v1/windows/{id}` (admin only). All actions are recorded in the audit log.
+
 ## Viewing Logs
 
 - Access the "Logs" page to view recent system and model logs

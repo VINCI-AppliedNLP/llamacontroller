@@ -1,74 +1,73 @@
 """
 API endpoints integration tests.
 
-Tests for management and Ollama-compatible API endpoints.
-Requires the server to be running on localhost:3000.
+End-to-end through the in-process app: real ModelLifecycleManager and
+authentication, throwaway configuration and database. No running server needed.
 """
 
 import pytest
-import requests
+from fastapi.testclient import TestClient
 
-# Test configuration
-BASE_URL = "http://localhost:3000"
-TIMEOUT = 5
+from llamacontroller.api import dependencies
+from llamacontroller.core.config import ConfigManager
+from llamacontroller.core.lifecycle import ModelLifecycleManager
+from llamacontroller.db import crud
+from llamacontroller.main import app
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def client(config_dir, tmp_path, monkeypatch, db_session):
+    monkeypatch.chdir(tmp_path)  # process registry lives under ./data
+    config_manager = ConfigManager(config_dir=config_dir)
+    config_manager.load_config()
+    monkeypatch.setattr(dependencies, "_config_manager", config_manager)
+    monkeypatch.setattr(dependencies, "_lifecycle_manager",
+                        ModelLifecycleManager(config_manager))
+
+    user = crud.create_user(db_session, "apiuser", "x", role="admin")
+    token = crud.create_api_token(db_session, user.id, "test")[1]
+
+    app.dependency_overrides[dependencies.get_db] = lambda: db_session
+    try:
+        yield TestClient(app, headers={"Authorization": f"Bearer {token}"})
+    finally:
+        app.dependency_overrides.clear()
+
 
 class TestAPIEndpoints:
     """Test essential API endpoints."""
-    
-    def test_health_endpoint(self):
+
+    def test_health_endpoint(self, client):
         """Test health check endpoint."""
-        response = requests.get(f"{BASE_URL}/health", timeout=TIMEOUT)
+        response = client.get("/health")
         assert response.status_code == 200
-    
-    def test_list_models(self):
+
+    def test_list_models(self, client):
         """Test listing available models."""
-        response = requests.get(f"{BASE_URL}/api/v1/models", timeout=TIMEOUT)
+        response = client.get("/api/v1/models")
         assert response.status_code == 200
-        assert isinstance(response.json(), (list, dict))
-    
-    def test_model_status(self):
+        assert [m["id"] for m in response.json()["models"]] == [
+            "phi-4-reasoning", "qwen3-coder-30b"
+        ]
+
+    def test_model_status(self, client):
         """Test getting current model status."""
-        response = requests.get(f"{BASE_URL}/api/v1/models/status", timeout=TIMEOUT)
+        response = client.get("/api/v1/models/status")
         assert response.status_code == 200
-        assert isinstance(response.json(), dict)
-    
-    def test_ollama_tags(self):
+        assert response.json()["status"] == "stopped"
+
+    def test_ollama_tags(self, client):
         """Test Ollama-compatible tags endpoint."""
-        response = requests.get(f"{BASE_URL}/api/tags", timeout=TIMEOUT)
+        response = client.get("/api/tags")
         assert response.status_code == 200
-        data = response.json()
-        assert isinstance(data, dict)
-    
-    def test_openapi_schema(self):
+        assert len(response.json()["models"]) == 2
+
+    def test_openapi_schema(self, client):
         """Test OpenAPI schema is valid."""
-        response = requests.get(f"{BASE_URL}/openapi.json", timeout=TIMEOUT)
+        response = client.get("/openapi.json")
         assert response.status_code == 200
         data = response.json()
         assert "openapi" in data
-        assert "paths" in data
         assert len(data["paths"]) > 0
-
-# Pytest markers for integration tests
-pytestmark = pytest.mark.integration
-
-# Skip all tests if server is not running
-def pytest_configure(config):
-    """Configure pytest."""
-    config.addinivalue_line(
-        "markers", "integration: mark test as integration test (requires running server)"
-    )
-
-@pytest.fixture(scope="session", autouse=True)
-def check_server_running():
-    """Check if server is running before running tests."""
-    try:
-        response = requests.get(f"{BASE_URL}/health", timeout=2)
-        if response.status_code != 200:
-            pytest.skip(f"Server not responding correctly at {BASE_URL}")
-    except requests.exceptions.ConnectionError:
-        pytest.skip(f"Server not running at {BASE_URL}")
-    except requests.exceptions.Timeout:
-        pytest.skip(f"Server timeout at {BASE_URL}")
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v", "-m", "integration"])

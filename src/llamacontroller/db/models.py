@@ -1,7 +1,7 @@
 """
 Database model definitions
 """
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, ForeignKey
+from sqlalchemy import Column, Integer, String, Boolean, Date, DateTime, Text, ForeignKey
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from datetime import datetime, timedelta
@@ -123,3 +123,28 @@ class AuditLog(Base):
     
     def __repr__(self) -> str:
         return f"<AuditLog(id={self.id}, action='{self.action}', success={self.success})>"
+
+class ShutdownWindow(Base):
+    """Time-window scheduled shutdown/reload window"""
+    __tablename__ = "shutdown_windows"
+    __table_args__ = {'extend_existing': True}
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(200), nullable=True)
+    recurrence = Column(String(16), nullable=False, default="none")  # none|daily|weekly
+    weekday = Column(Integer, nullable=True)                          # 0=Mon..6=Sun, weekly only
+    start_time = Column(String(5), nullable=True)                     # 'HH:MM' recurring
+    end_time = Column(String(5), nullable=True)                       # 'HH:MM' recurring
+    start_at = Column(DateTime, nullable=True)                        # absolute (one-shot)
+    end_at = Column(DateTime, nullable=True)                          # absolute (one-shot)
+    enabled = Column(Boolean, nullable=False, default=True)
+    status = Column(String(16), nullable=False, default="pending", index=True)  # pending|active|cancelled|expired
+    last_start_date = Column(Date, nullable=True)                     # date of last shutdown occurrence
+    active_snapshot = Column(Text, nullable=True)                     # JSON list of instances
+    consecutive_failures = Column(Integer, nullable=False, default=0)
+    last_error = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=func.now())
+    created_by = Column(String(50), nullable=True)
+
+    def __repr__(self) -> str:
+        return f"<ShutdownWindow(id={self.id}, status='{self.status}', recurrence='{self.recurrence}')>"

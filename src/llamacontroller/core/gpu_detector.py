@@ -25,6 +25,7 @@ class GpuProcessInfo:
     pid: int
     process_name: str
     used_memory: int  # Memory in MiB
+    user_id: Optional[str] = None  # User ID running the process
 
 @dataclass
 class GpuInfo:
@@ -32,6 +33,7 @@ class GpuInfo:
     index: int
     memory_used: int  # Memory in MiB
     memory_total: int  # Memory in MiB
+    gpu_utilization: int = 0  # GPU utilization percentage
 
 @dataclass
 class GpuStatus:
@@ -43,6 +45,7 @@ class GpuStatus:
     select_enabled: bool = True
     memory_used: int = 0  # Memory in MiB
     memory_total: int = 0  # Memory in MiB
+    gpu_utilization: int = 0  # GPU utilization percentage
 
 class GpuDetector:
     """
@@ -213,21 +216,112 @@ class GpuDetector:
                     memory_used = int(memory_match.group(1))
                     memory_total = int(memory_match.group(2))
                     
+                    # Extract GPU utilization - appears after memory section as "X%" before "Default"
+                    # Format: |  0%   24C    P8   11W / 300W |      1MiB / 46068MiB |      30%      Default |
+                    # We need to find the percentage AFTER the memory section (third column)
+                    gpu_util = 0
+                    # Look for pattern: MiB | followed by spaces and a percentage
+                    util_match = re.search(r'MiB\s*\|\s*(\d+)%\s+\w+', line)
+                    if util_match:
+                        gpu_util = int(util_match.group(1))
+                    
                     gpu_list.append(GpuInfo(
                         index=current_gpu,
                         memory_used=memory_used,
-                        memory_total=memory_total
+                        memory_total=memory_total,
+                        gpu_utilization=gpu_util
                     ))
                     
                     logger.debug(
                         f"Parsed GPU {current_gpu}: "
-                        f"{memory_used}MiB / {memory_total}MiB"
+                        f"{memory_used}MiB / {memory_total}MiB, "
+                        f"GPU-Util: {gpu_util}%"
                     )
                     
                     current_gpu = None  # Reset for next GPU
         
         return gpu_list
     
+    def _get_user_for_pid(self, pid: int) -> Optional[str]:
+        """
+        Get the user ID running a process by PID using tasklist command.
+        
+        On Windows, this uses `tasklist /FI "PID eq {pid}" /V` to get the user.
+        The command requires admin privileges to show user IDs for other users' processes.
+        
+        Args:
+            pid: Process ID to look up
+            
+        Returns:
+            User ID string if found, None otherwise
+        """
+        import platform
+        
+        if platform.system() != "Windows":
+            # On Linux/Unix, we could use `ps -o user= -p {pid}` but for now return None
+            try:
+                result = subprocess.run(
+                    ["ps", "-o", "user=", "-p", str(pid)],
+                    capture_output=True,
+                    text=True,
+                    timeout=5
+                )
+                if result.returncode == 0 and result.stdout.strip():
+                    return result.stdout.strip()
+            except Exception as e:
+                logger.debug(f"Failed to get user for PID {pid} on Linux: {e}")
+            return None
+        
+        try:
+            # Use tasklist with /V (verbose) flag to get user information
+            # The command needs to run with admin privileges to see other users' processes
+            command = f'tasklist /FI "PID eq {pid}" /V /FO CSV'
+            
+            logger.debug(f"Running tasklist command for PID {pid}")
+            
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                shell=True
+            )
+            
+            if result.returncode != 0:
+                logger.debug(f"tasklist command failed for PID {pid}: {result.stderr}")
+                return None
+            
+            # Parse CSV output
+            # Format: "Image Name","PID","Session Name","Session#","Mem Usage","Status","User Name","CPU Time","Window Title"
+            lines = result.stdout.strip().split('\n')
+            
+            if len(lines) < 2:
+                logger.debug(f"No process found for PID {pid}")
+                return None
+            
+            # Parse the data line (skip header)
+            import csv
+            from io import StringIO
+            
+            reader = csv.reader(StringIO(lines[1]))
+            row = next(reader, None)
+            
+            if row and len(row) >= 7:
+                user_name = row[6]  # User Name is the 7th column (index 6)
+                if user_name and user_name != "N/A":
+                    logger.debug(f"Found user '{user_name}' for PID {pid}")
+                    return user_name
+            
+            logger.debug(f"Could not extract user from tasklist output for PID {pid}")
+            return None
+            
+        except subprocess.TimeoutExpired:
+            logger.warning(f"tasklist command timed out for PID {pid}")
+            return None
+        except Exception as e:
+            logger.debug(f"Failed to get user for PID {pid}: {e}")
+            return None
+
     def parse_gpu_processes(self, nvidia_smi_output: str) -> List[GpuProcessInfo]:
         """
         Parse GPU process information from nvidia-smi output.
@@ -269,16 +363,20 @@ class GpuDetector:
                 process_name = process_match.group(3).strip()
                 used_memory = int(process_match.group(4))
                 
+                # Get user ID for this process
+                user_id = self._get_user_for_pid(pid)
+                
                 process_list.append(GpuProcessInfo(
                     gpu_index=gpu_index,
                     pid=pid,
                     process_name=process_name,
-                    used_memory=used_memory
+                    used_memory=used_memory,
+                    user_id=user_id
                 ))
                 
                 logger.debug(
                     f"Parsed process: GPU {gpu_index}, PID {pid}, "
-                    f"{process_name}, {used_memory}MiB"
+                    f"{process_name}, {used_memory}MiB, User: {user_id}"
                 )
         
         return process_list
@@ -322,7 +420,8 @@ class GpuDetector:
                             model_name=model_name,
                             select_enabled=True,
                             memory_used=gpu.memory_used,
-                            memory_total=gpu.memory_total
+                            memory_total=gpu.memory_total,
+                            gpu_utilization=gpu.gpu_utilization
                         )
                     else:
                         # Occupied by others
@@ -339,7 +438,8 @@ class GpuDetector:
                             process_info=gpu_processes if gpu_processes else None,
                             select_enabled=False,
                             memory_used=gpu.memory_used,
-                            memory_total=gpu.memory_total
+                            memory_total=gpu.memory_total,
+                            gpu_utilization=gpu.gpu_utilization
                         )
                 else:
                     # GPU is idle (memory usage below threshold)
@@ -352,7 +452,8 @@ class GpuDetector:
                         model_name=model_name,
                         select_enabled=True,
                         memory_used=gpu.memory_used,
-                        memory_total=gpu.memory_total
+                        memory_total=gpu.memory_total,
+                        gpu_utilization=gpu.gpu_utilization
                     )
                 
                 gpu_status_list.append(status)

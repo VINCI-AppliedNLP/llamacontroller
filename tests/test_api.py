@@ -4,33 +4,62 @@ Tests for API endpoints.
 
 import pytest
 from fastapi.testclient import TestClient
-from unittest.mock import Mock, AsyncMock, patch
+from unittest.mock import MagicMock
+from types import SimpleNamespace
 
-from src.llamacontroller.main import app
-from src.llamacontroller.core.lifecycle import ModelLifecycleManager
-from src.llamacontroller.models.lifecycle import (
+from llamacontroller.main import app
+from llamacontroller.api.dependencies import get_db, get_lifecycle_manager
+from llamacontroller.auth.dependencies import (
+    get_current_user,
+    get_optional_user_from_session,
+)
+from llamacontroller.models.lifecycle import (
     ModelStatus,
     ProcessStatus,
     HealthCheckResponse,
-    LoadModelResponse,
-    UnloadModelResponse,
     ModelInfo,
 )
 
 # Test client
 client = TestClient(app)
 
+
+@pytest.fixture(autouse=True)
+def _clean_overrides():
+    app.dependency_overrides[get_db] = lambda: None
+    yield
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def mock_lifecycle():
+    """Fake lifecycle manager plus an authenticated API user."""
+    lifecycle = MagicMock()
+    app.dependency_overrides[get_lifecycle_manager] = lambda: lifecycle
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(username="tester")
+    return lifecycle
+
+
 class TestRootEndpoints:
     """Test root API endpoints."""
     
     def test_root(self):
-        """Test root endpoint returns API information."""
-        response = client.get("/")
-        assert response.status_code == 200
-        data = response.json()
-        assert data["name"] == "LlamaController"
-        assert data["version"] == "0.1.0"
-        assert "endpoints" in data
+        """"/" belongs to the web UI: anonymous visitors go to the login page."""
+        response = client.get("/", follow_redirects=False)
+        assert response.status_code == 302
+        assert response.headers["location"] == "/login"
+
+        page = client.get("/")
+        assert page.status_code == 200
+        assert "text/html" in page.headers["content-type"]
+
+    def test_root_logged_in(self):
+        app.dependency_overrides[get_optional_user_from_session] = (
+            lambda: SimpleNamespace(username="tester")
+        )
+        response = client.get("/", follow_redirects=False)
+        assert response.status_code == 302
+        assert response.headers["location"] == "/dashboard"
     
     def test_health(self):
         """Test health endpoint."""
@@ -43,12 +72,13 @@ class TestManagementAPI:
     """Test management API endpoints."""
     
     @pytest.fixture(autouse=True)
-    def setup(self):
+    def setup(self, mock_lifecycle):
         """Setup test fixtures."""
-        # Mock the lifecycle manager
-        with patch("src.llamacontroller.api.dependencies._lifecycle_manager") as mock_lifecycle:
-            self.mock_lifecycle = mock_lifecycle
-            yield
+        self.mock_lifecycle = mock_lifecycle
+
+    def test_requires_authentication(self):
+        del app.dependency_overrides[get_current_user]
+        assert client.get("/api/v1/models").status_code == 401
     
     def test_list_models_empty(self):
         """Test listing models when none are configured."""
@@ -132,11 +162,9 @@ class TestOllamaAPI:
     """Test Ollama-compatible API endpoints."""
     
     @pytest.fixture(autouse=True)
-    def setup(self):
+    def setup(self, mock_lifecycle):
         """Setup test fixtures."""
-        with patch("src.llamacontroller.api.dependencies._lifecycle_manager") as mock_lifecycle:
-            self.mock_lifecycle = mock_lifecycle
-            yield
+        self.mock_lifecycle = mock_lifecycle
     
     def test_list_models_tags_endpoint(self):
         """Test Ollama /api/tags endpoint."""

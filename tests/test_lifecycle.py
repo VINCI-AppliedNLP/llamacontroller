@@ -18,6 +18,12 @@ from llamacontroller.core.lifecycle import ModelLifecycleManager, LifecycleError
 from llamacontroller.models.lifecycle import ProcessStatus
 
 
+@pytest.fixture(autouse=True)
+def _isolated_workdir(config_dir, tmp_path, monkeypatch):
+    """Keep "./config" and the "data/processes.json" registry inside tmp_path."""
+    monkeypatch.chdir(tmp_path)
+
+
 class TestModelLifecycleManager:
     """Tests for ModelLifecycleManager class."""
     

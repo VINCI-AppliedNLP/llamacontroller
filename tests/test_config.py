@@ -18,6 +18,12 @@ from llamacontroller.models.config import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _isolated_config(config_dir, tmp_path, monkeypatch):
+    """Resolve "./config" to the generated configuration, not the real one."""
+    monkeypatch.chdir(tmp_path)
+
+
 class TestConfigManager:
     """Test ConfigManager class."""
     

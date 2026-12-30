@@ -38,14 +38,10 @@ pytest tests/test_config.py -v
 pytest tests/test_lifecycle.py -v
 ```
 
-### 运行集成测试（需要服务器运行）
+### 运行集成测试（进程内运行，无需启动服务器）
 
 ```bash
-# 先启动服务器
-python run.py
-
-# 在另一个终端运行集成测试
-pytest tests/test_api_endpoints.py -v -m integration
+pytest tests/ -v -m integration
 ```
 
 ### 生成覆盖率报告
@@ -61,9 +57,8 @@ pytest tests/ --cov=src/llamacontroller --cov-report=html --cov-report=term
 测试使用以下标记进行分类：
 
 - `unit`: 单元测试（快速，无外部依赖）
-- `integration`: 集成测试（需要运行的服务器）
+- `integration`: 集成测试（进程内端到端）
 - `slow`: 慢速运行的测试
-- `gpu`: 需要 GPU 硬件的测试
 
 ### 运行特定标记的测试
 
@@ -73,9 +68,6 @@ pytest -v -m unit
 
 # 跳过集成测试
 pytest -v -m "not integration"
-
-# 只运行 GPU 测试
-pytest -v -m gpu
 ```
 
 ## CI/CD 集成
@@ -143,14 +135,6 @@ pytest tests/ -v --pdb --pdbcls=IPython.terminal.debugger:TerminalPdb
 ```
 
 ## 常见问题
-
-### 测试失败：服务器未运行
-
-集成测试需要服务器运行。确保在运行集成测试前启动服务器：
-
-```bash
-python run.py
-```
 
 ### 测试失败：配置文件未找到
 

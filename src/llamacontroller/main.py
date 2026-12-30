@@ -2,20 +2,23 @@
 LlamaController FastAPI application entry point.
 """
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI, Request, status
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, RedirectResponse, HTMLResponse
-from fastapi.exceptions import HTTPException
-from fastapi.staticfiles import StaticFiles
-from fastapi.openapi.docs import get_swagger_ui_html, get_redoc_html
 
-from .api import management, ollama, auth, tokens, users, gpu
-from .web import routes as web_routes
-from .api.dependencies import initialize_managers
+from fastapi import FastAPI, Request, status
+from fastapi.exceptions import HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+from .api import auth, gpu, management, ollama, tokens, users, windows
+from .api.dependencies import initialize_managers, start_window_scheduler, stop_window_scheduler
 from .utils.logging import setup_logging
+from .utils.server import get_server_config
+from .web import routes as web_routes
 
 # Setup logging
 setup_logging()
@@ -35,14 +38,48 @@ async def lifespan(app: FastAPI):
         # Initialize managers
         initialize_managers(config_dir="./config")
         logger.info("Managers initialized successfully")
+
+        # Start the shutdown-window scheduler
+        scheduler = start_window_scheduler()
+        scheduler_task = asyncio.create_task(scheduler.run())
+        logger.info("Window scheduler started")
+        
+        # Sync users from auth-config.yaml to database
+        from .api.dependencies import get_config_manager
+        from .db import crud
+        from .db.base import SessionLocal
+        
+        config_manager = get_config_manager()
+        db = SessionLocal()
+        try:
+            stats = crud.sync_users_from_config(db, config_manager.auth)
+            logger.info(
+                f"User sync completed: {stats['created']} created, "
+                f"{stats['existing']} existing, {stats['total']} total"
+            )
+        except Exception as e:
+            logger.error(f"Failed to sync users from config: {e}")
+        finally:
+            db.close()
+            
     except Exception as e:
         logger.error(f"Failed to initialize managers: {e}")
         raise
     
     yield
-    
+
     # Shutdown
     logger.info("Shutting down LlamaController...")
+    try:
+        scheduler.stop()
+        scheduler_task.cancel()
+        try:
+            await scheduler_task
+        except asyncio.CancelledError:
+            pass
+    except Exception as e:
+        logger.error(f"Error stopping window scheduler: {e}")
+    stop_window_scheduler()
 
 # Create FastAPI application with custom docs URLs for air-gap environments
 app = FastAPI(
@@ -78,6 +115,7 @@ app.include_router(users.router)
 app.include_router(management.router)
 app.include_router(gpu.router)
 app.include_router(ollama.router)
+app.include_router(windows.router)
 
 @app.get("/")
 async def root():
@@ -184,8 +222,12 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     Handle HTTP exceptions.
     
     For 401 Unauthorized on web UI routes, redirect to login page.
+    For HTMX requests, use HX-Redirect header to trigger full page redirect.
     For API routes, return JSON response.
     """
+    # Check if this is an HTMX request
+    is_htmx_request = request.headers.get("HX-Request") == "true"
+    
     # Check if this is a web UI request (not API)
     is_web_ui = (
         request.url.path.startswith("/dashboard") or
@@ -196,9 +238,27 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     
     # For 401 on web UI, redirect to login
     if exc.status_code == status.HTTP_401_UNAUTHORIZED and is_web_ui:
-        logger.info(f"Redirecting unauthorized request to login: {request.url.path}")
+        # Determine the redirect URL for next parameter
+        # For HTMX refresh requests, redirect to the main page (e.g., /dashboard) not the refresh endpoint
+        next_url = request.url.path
+        if next_url.endswith("/refresh"):
+            next_url = next_url.rsplit("/refresh", 1)[0]
+        
+        login_url = f"/login?error=Session expired, please login again&next={next_url}"
+        
+        logger.info(f"Redirecting unauthorized request to login: {request.url.path} (HTMX: {is_htmx_request})")
+        
+        # For HTMX requests, use HX-Redirect header to trigger full page redirect
+        # instead of content swap which would corrupt the page layout
+        if is_htmx_request:
+            return HTMLResponse(
+                content="",
+                status_code=200,  # HTMX requires 2xx status to process HX-Redirect
+                headers={"HX-Redirect": login_url}
+            )
+        
         return RedirectResponse(
-            url=f"/login?error=Please login first&next={request.url.path}",
+            url=login_url,
             status_code=status.HTTP_302_FOUND
         )
     
@@ -251,13 +311,19 @@ async def global_exception_handler(request, exc):
         content={"detail": "Internal server error"}
     )
 
-if __name__ == "__main__":
+def main():
+    """Console-script / python -m entry point: start the web server."""
     import uvicorn
-    
+
+    host, port = get_server_config()
     uvicorn.run(
         "llamacontroller.main:app",
-        host="0.0.0.0",
-        port=3000,
+        host=host,
+        port=port,
         reload=True,
         log_level="info"
     )
+
+
+if __name__ == "__main__":
+    main()

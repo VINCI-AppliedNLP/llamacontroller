@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import secrets
 import hashlib
 
-from llamacontroller.db.models import User, APIToken, Session as DBSession, AuditLog
+from llamacontroller.db.models import User, APIToken, Session as DBSession, AuditLog, ShutdownWindow
 
 # ==================== User CRUD ====================
 
@@ -46,6 +46,45 @@ def delete_user(db: Session, user: User) -> None:
     """Delete user"""
     db.delete(user)
     db.commit()
+
+def sync_users_from_config(db: Session, auth_config) -> dict:
+    """
+    Synchronize users from auth configuration to database
+    
+    Args:
+        db: Database session
+        auth_config: AuthConfig object from configuration
+    
+    Returns:
+        dict: Statistics about sync operation (created, updated, total)
+    """
+    from llamacontroller.auth.utils import hash_password
+    
+    stats = {"created": 0, "existing": 0, "total": len(auth_config.users)}
+    
+    for user_config in auth_config.users:
+        existing_user = get_user_by_username(db, user_config.username)
+        
+        if existing_user is not None:
+            stats["existing"] += 1
+            # User exists - we don't update password to avoid overwriting user changes
+            # If you want to force sync passwords, uncomment the following lines:
+            # password_hash = hash_password(user_config.password)
+            # existing_user.password_hash = password_hash
+            # existing_user.role = user_config.role
+            # update_user(db, existing_user)
+        else:
+            # Create new user from config
+            password_hash = hash_password(user_config.password)
+            create_user(
+                db,
+                username=user_config.username,
+                password_hash=password_hash,
+                role=user_config.role
+            )
+            stats["created"] += 1
+    
+    return stats
 
 def increment_failed_login(db: Session, user: User, lockout_duration: int = 300) -> User:
     """
@@ -315,3 +354,114 @@ def delete_old_audit_logs(db: Session, days: int = 90) -> int:
     ).delete()
     db.commit()
     return count
+
+# ==================== Shutdown Window CRUD ====================
+
+def create_window(
+    db: Session,
+    name: Optional[str] = None,
+    recurrence: str = "none",
+    weekday: Optional[int] = None,
+    start_time: Optional[str] = None,
+    end_time: Optional[str] = None,
+    start_at: Optional[datetime] = None,
+    end_at: Optional[datetime] = None,
+    enabled: bool = True,
+    status: str = "pending",
+    created_by: Optional[str] = None,
+    active_snapshot: Optional[str] = None,
+    last_error: Optional[str] = None,
+) -> ShutdownWindow:
+    """Create a shutdown window"""
+    window = ShutdownWindow(
+        # local time: the scheduler compares this with datetime.now(), func.now() is UTC on SQLite
+        created_at=datetime.now(),
+        name=name,
+        recurrence=recurrence,
+        weekday=weekday,
+        start_time=start_time,
+        end_time=end_time,
+        start_at=start_at,
+        end_at=end_at,
+        enabled=enabled,
+        status=status,
+        created_by=created_by,
+        active_snapshot=active_snapshot,
+        last_error=last_error,
+    )
+    db.add(window)
+    db.commit()
+    db.refresh(window)
+    return window
+
+
+def get_window(db: Session, window_id: int) -> Optional[ShutdownWindow]:
+    """Get a shutdown window by ID"""
+    return db.query(ShutdownWindow).filter(ShutdownWindow.id == window_id).first()
+
+
+def list_windows(
+    db: Session,
+    status: Optional[str] = None,
+    enabled: Optional[bool] = None,
+    limit: int = 100,
+) -> List[ShutdownWindow]:
+    """List shutdown windows with optional filters"""
+    query = db.query(ShutdownWindow)
+    if status is not None:
+        query = query.filter(ShutdownWindow.status == status)
+    if enabled is not None:
+        query = query.filter(ShutdownWindow.enabled == enabled)
+    return query.order_by(ShutdownWindow.created_at.desc()).limit(limit).all()
+
+
+def update_window(db: Session, window: ShutdownWindow, **fields) -> ShutdownWindow:
+    """Apply partial updates to a shutdown window"""
+    for key, value in fields.items():
+        if hasattr(window, key):
+            setattr(window, key, value)
+    db.commit()
+    db.refresh(window)
+    return window
+
+
+def update_window_state(db: Session, window: ShutdownWindow, **fields) -> ShutdownWindow:
+    """Update the lifecycle state of a window (status, snapshot, failures, error)"""
+    return update_window(db, window, **fields)
+
+
+def delete_window(db: Session, window_id: int) -> bool:
+    """Delete a shutdown window. Returns True if it existed."""
+    window = get_window(db, window_id)
+    if window is None:
+        return False
+    db.delete(window)
+    db.commit()
+    return True
+
+
+def find_duplicate_window(
+    db: Session,
+    name: Optional[str],
+    recurrence: str,
+    weekday: Optional[int],
+    start_time: Optional[str],
+    end_time: Optional[str],
+    start_at: Optional[datetime],
+    end_at: Optional[datetime],
+    exclude_id: Optional[int] = None,
+) -> Optional[ShutdownWindow]:
+    """Find an identical pending/active window (same name, recurrence, times)."""
+    query = db.query(ShutdownWindow).filter(
+        ShutdownWindow.status.in_(["pending", "active"]),
+        ShutdownWindow.recurrence == recurrence,
+        ShutdownWindow.weekday == weekday,
+        ShutdownWindow.start_time == start_time,
+        ShutdownWindow.end_time == end_time,
+        ShutdownWindow.start_at == start_at,
+        ShutdownWindow.end_at == end_at,
+        ShutdownWindow.name == name,
+    )
+    if exclude_id is not None:
+        query = query.filter(ShutdownWindow.id != exclude_id)
+    return query.first()

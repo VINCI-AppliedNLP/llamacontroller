@@ -5,19 +5,25 @@ Provides web-based interface for managing llama.cpp models.
 Uses HTMX for dynamic interactions and Jinja2 for server-side rendering.
 """
 
+import inspect
 import logging
+from datetime import datetime
 from typing import Optional
-from fastapi import APIRouter, Request, Depends, Form, HTTPException, status
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
+from ..api.dependencies import get_lifecycle_manager
 from ..auth.dependencies import get_current_user_from_session, get_optional_user_from_session
 from ..auth.service import AuthService
+from ..auth.utils import get_client_ip
+from ..core.lifecycle import ModelLifecycleManager
+from ..core.scheduler import next_occurrence_start, recurring_occurrence_end
 from ..db.base import get_db
 from ..db.models import User
-from ..api.dependencies import get_lifecycle_manager
-from ..core.lifecycle import ModelLifecycleManager
+from ..models.schedule import CreateWindowRequest, check_future_window, snapshot_count
 
 # Initialize logger
 logger = logging.getLogger(__name__)
@@ -25,8 +31,22 @@ logger = logging.getLogger(__name__)
 # Initialize router
 router = APIRouter(tags=["Web UI"])
 
+# Starlette < 0.29 only accepts TemplateResponse(name, context); Starlette 1.0
+# only accepts TemplateResponse(request, name, context).
+_NAME_FIRST_TEMPLATES = (
+    list(inspect.signature(Jinja2Templates.TemplateResponse).parameters)[1] == "name"
+)
+
+
+class _CompatTemplates(Jinja2Templates):
+    def TemplateResponse(self, name: str, context: dict, **kwargs):
+        if _NAME_FIRST_TEMPLATES:
+            return super().TemplateResponse(name, context, **kwargs)
+        return super().TemplateResponse(context["request"], name, context, **kwargs)
+
+
 # Initialize templates
-templates = Jinja2Templates(directory="src/llamacontroller/web/templates")
+templates = _CompatTemplates(directory="src/llamacontroller/web/templates")
 
 # Debug: Print when this module is loaded
 print("[DEBUG] routes.py module loaded/reloaded!")
@@ -141,7 +161,8 @@ async def logout(
 async def dashboard(
     request: Request,
     user: User = Depends(get_current_user_from_session),
-    lifecycle_manager: ModelLifecycleManager = Depends(get_lifecycle_manager)
+    lifecycle_manager: ModelLifecycleManager = Depends(get_lifecycle_manager),
+    db: Session = Depends(get_db)
 ):
     """Display main dashboard."""
     print(f"[DEBUG] /dashboard endpoint called by user: {user.username}")
@@ -161,7 +182,10 @@ async def dashboard(
     
     # Get available models
     available_models = lifecycle_manager.config_manager.models.models
-    
+    model_memory_estimates = lifecycle_manager.get_model_memory_estimates()
+
+    upcoming_windows = _upcoming_windows(db, datetime.now()) if user.is_admin() else None
+
     return templates.TemplateResponse(
         "dashboard.html",
         {
@@ -171,6 +195,8 @@ async def dashboard(
             "gpu_statuses": gpu_statuses,
             "hardware_gpu_status": hardware_gpu_status,
             "available_models": available_models,
+            "model_memory_estimates": model_memory_estimates,
+            "upcoming_windows": upcoming_windows,
             "active_page": "dashboard"
         }
     )
@@ -186,18 +212,8 @@ async def load_model_ui(
 ):
     """Load a model on specified GPU(s) (HTMX endpoint)."""
     try:
-        # Refresh GPU status before loading to ensure accurate occupancy detection
-        hardware_gpu_status = await lifecycle_manager.detect_gpu_hardware()
-        
-        # Verify selected GPU(s) are not occupied
-        selected_gpus = [int(g.strip()) for g in gpu_id.split(',') if g.strip().isdigit()]
-        for gpu_idx in selected_gpus:
-            if gpu_idx < len(hardware_gpu_status.gpus):
-                gpu_info = hardware_gpu_status.gpus[gpu_idx]
-                if gpu_info.state == 'occupied_by_others':
-                    raise Exception(f"GPU {gpu_idx} is occupied by another process. Please refresh and select an available GPU.")
-        
         # Load model on specified GPU
+        # Memory sufficiency is checked inside lifecycle_manager.load_model()
         result = await lifecycle_manager.load_model(selected_model, gpu_id)
         
         # Get updated GPU statuses and available models
@@ -205,6 +221,7 @@ async def load_model_ui(
         hardware_gpu_status = await lifecycle_manager.detect_gpu_hardware()
         status_info = await lifecycle_manager.get_status()
         available_models = lifecycle_manager.config_manager.models.models
+        model_memory_estimates = lifecycle_manager.get_model_memory_estimates()
         
         return templates.TemplateResponse(
             "partials/dashboard_content.html",
@@ -214,6 +231,7 @@ async def load_model_ui(
                 "gpu_statuses": gpu_statuses,
                 "hardware_gpu_status": hardware_gpu_status,
                 "available_models": available_models,
+                "model_memory_estimates": model_memory_estimates,
                 "message": result.message,
                 "message_type": "success"
             }
@@ -223,6 +241,7 @@ async def load_model_ui(
         hardware_gpu_status = await lifecycle_manager.detect_gpu_hardware()
         status_info = await lifecycle_manager.get_status()
         available_models = lifecycle_manager.config_manager.models.models
+        model_memory_estimates = lifecycle_manager.get_model_memory_estimates()
         
         # Get server logs to help diagnose the error (if any adapter exists)
         server_logs = []
@@ -235,6 +254,7 @@ async def load_model_ui(
                 "gpu_statuses": gpu_statuses,
                 "hardware_gpu_status": hardware_gpu_status,
                 "available_models": available_models,
+                "model_memory_estimates": model_memory_estimates,
                 "message": f"Failed to load model: {str(e)}",
                 "message_type": "error",
                 "server_logs": server_logs
@@ -245,19 +265,24 @@ async def load_model_ui(
 @router.post("/dashboard/unload-model", include_in_schema=False)
 async def unload_model_ui(
     request: Request,
-    gpu_id: str = Form(...),  # GPU ID to unload from
+    instance_key: str = Form(None),
+    gpu_id: str = Form(None),
     user: User = Depends(get_current_user_from_session),
     lifecycle_manager: ModelLifecycleManager = Depends(get_lifecycle_manager)
 ):
     """Unload model from specified GPU(s) (HTMX endpoint)."""
+    unload_key = instance_key or gpu_id
+    if not unload_key:
+        raise Exception("No instance_key or gpu_id provided")
     try:
-        await lifecycle_manager.unload_model(gpu_id)
+        await lifecycle_manager.unload_model(unload_key)
         
         # Get updated GPU statuses and available models
         gpu_statuses = await lifecycle_manager.get_all_gpu_statuses()
         hardware_gpu_status = await lifecycle_manager.detect_gpu_hardware()
         status_info = await lifecycle_manager.get_status()
         available_models = lifecycle_manager.config_manager.models.models
+        model_memory_estimates = lifecycle_manager.get_model_memory_estimates()
         
         return templates.TemplateResponse(
             "partials/dashboard_content.html",
@@ -267,7 +292,8 @@ async def unload_model_ui(
                 "gpu_statuses": gpu_statuses,
                 "hardware_gpu_status": hardware_gpu_status,
                 "available_models": available_models,
-                "message": f"Successfully unloaded model from GPU {gpu_id}",
+                "model_memory_estimates": model_memory_estimates,
+                "message": f"Successfully unloaded model ({unload_key})",
                 "message_type": "success"
             }
         )
@@ -276,6 +302,7 @@ async def unload_model_ui(
         hardware_gpu_status = await lifecycle_manager.detect_gpu_hardware()
         status_info = await lifecycle_manager.get_status()
         available_models = lifecycle_manager.config_manager.models.models
+        model_memory_estimates = lifecycle_manager.get_model_memory_estimates()
         return templates.TemplateResponse(
             "partials/dashboard_content.html",
             {
@@ -284,7 +311,8 @@ async def unload_model_ui(
                 "gpu_statuses": gpu_statuses,
                 "hardware_gpu_status": hardware_gpu_status,
                 "available_models": available_models,
-                "message": f"Failed to unload model from GPU {gpu_id}: {str(e)}",
+                "model_memory_estimates": model_memory_estimates,
+                "message": f"Failed to unload model ({unload_key}): {str(e)}",
                 "message_type": "error"
             }
         )
@@ -293,28 +321,46 @@ async def unload_model_ui(
 @router.get("/dashboard/refresh", include_in_schema=False)
 async def refresh_dashboard(
     request: Request,
-    user: User = Depends(get_current_user_from_session),
-    lifecycle_manager: ModelLifecycleManager = Depends(get_lifecycle_manager)
+    user: Optional[User] = Depends(get_optional_user_from_session),
+    lifecycle_manager: ModelLifecycleManager = Depends(get_lifecycle_manager),
+    db: Session = Depends(get_db)
 ):
     """Refresh dashboard content (HTMX endpoint for auto-refresh)."""
-    print(f"[DEBUG] /dashboard/refresh endpoint called by user: {user.username}")
+    # Check if this is an HTMX request
+    is_htmx_request = request.headers.get("HX-Request") == "true"
+    
+    # If not an HTMX request, redirect to full dashboard page
+    # This handles direct browser navigation to /dashboard/refresh
+    if not is_htmx_request:
+        return RedirectResponse(url="/dashboard", status_code=status.HTTP_302_FOUND)
+    
+    # Check if user session is valid - if not, redirect to login
+    # This is an HTMX endpoint, so we use HX-Redirect for full page navigation
+    if user is None:
+        logger.info("Session expired during dashboard refresh, redirecting to login")
+        return HTMLResponse(
+            content="",
+            status_code=200,  # HTMX requires 2xx status to process HX-Redirect
+            headers={"HX-Redirect": "/login?error=Session expired, please login again&next=/dashboard"}
+        )
+    
+    logger.debug(f"/dashboard/refresh endpoint called by user: {user.username}")
     
     # Get current model status
-    print(f"[DEBUG] Getting model status...")
     status_info = await lifecycle_manager.get_status()
     
     # Get GPU statuses (for multi-GPU support)
-    print(f"[DEBUG] Getting GPU statuses...")
     gpu_statuses = await lifecycle_manager.get_all_gpu_statuses()
     
     # Get hardware GPU detection status
-    print(f"[DEBUG] Calling detect_gpu_hardware()...")
     hardware_gpu_status = await lifecycle_manager.detect_gpu_hardware()
-    print(f"[DEBUG] detect_gpu_hardware() completed, gpu_count={hardware_gpu_status.gpu_count}")
     
     # Get available models
     available_models = lifecycle_manager.config_manager.models.models
-    
+    model_memory_estimates = lifecycle_manager.get_model_memory_estimates()
+
+    upcoming_windows = _upcoming_windows(db, datetime.now()) if (user and user.is_admin()) else None
+
     return templates.TemplateResponse(
         "partials/dashboard_content.html",
         {
@@ -322,7 +368,9 @@ async def refresh_dashboard(
             "status": status_info,
             "gpu_statuses": gpu_statuses,
             "hardware_gpu_status": hardware_gpu_status,
-            "available_models": available_models
+            "available_models": available_models,
+            "model_memory_estimates": model_memory_estimates,
+            "upcoming_windows": upcoming_windows
         }
     )
 
@@ -528,10 +576,28 @@ async def logs_page(
 @router.get("/logs/refresh", include_in_schema=False)
 async def refresh_logs(
     request: Request,
-    user: User = Depends(get_current_user_from_session),
+    user: Optional[User] = Depends(get_optional_user_from_session),
     lifecycle_manager: ModelLifecycleManager = Depends(get_lifecycle_manager)
 ):
     """Refresh logs (HTMX endpoint)."""
+    # Check if this is an HTMX request
+    is_htmx_request = request.headers.get("HX-Request") == "true"
+    
+    # If not an HTMX request, redirect to full logs page
+    # This handles direct browser navigation to /logs/refresh
+    if not is_htmx_request:
+        return RedirectResponse(url="/logs", status_code=status.HTTP_302_FOUND)
+    
+    # Check if user session is valid - if not, redirect to login
+    # This is an HTMX endpoint, so we use HX-Redirect for full page navigation
+    if user is None:
+        logger.info("Session expired during logs refresh, redirecting to login")
+        return HTMLResponse(
+            content="",
+            status_code=200,  # HTMX requires 2xx status to process HX-Redirect
+            headers={"HX-Redirect": "/login?error=Session expired, please login again&next=/logs"}
+        )
+    
     try:
         logs = await lifecycle_manager.get_server_logs(gpu_id=None, lines=100)
     except Exception as e:
@@ -552,3 +618,289 @@ async def api_ui_redirect(
 ):
     """Redirect to FastAPI interactive API documentation."""
     return RedirectResponse(url="/docs", status_code=status.HTTP_302_FOUND)
+
+
+# ============================================================================
+# Scheduled shutdown windows (admin-only)
+# ============================================================================
+_WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+def _require_admin_web(user: User) -> None:
+    """Raise 403 if the current user is not an admin."""
+    if not user.is_admin():
+        raise HTTPException(status_code=403, detail="Admin privileges required")
+
+
+def _window_fields(row) -> dict:
+    """Shape a stored window row for occurrence helpers."""
+    return {
+        "recurrence": row.recurrence,
+        "weekday": row.weekday,
+        "start_time": row.start_time,
+        "end_time": row.end_time,
+        "start_at": row.start_at,
+        "end_at": row.end_at,
+    }
+
+
+def _next_fire(row, now):
+    """Compute the next firing datetime shown for a window row (or None)."""
+    try:
+        if row.status == "pending":
+            return next_occurrence_start(_window_fields(row), now)
+        if row.status == "active":
+            if row.recurrence == "none":
+                return row.end_at
+            if row.last_start_date is not None and row.start_time and row.end_time:
+                return recurring_occurrence_end(row.start_time, row.end_time, row.last_start_date)
+    except Exception:
+        return None
+    return None
+
+
+def _window_display(row, now) -> dict:
+    """Shape a stored window row for template rendering."""
+    recurrence = row.recurrence
+    if recurrence == "none":
+        recurrence_label = "One-shot"
+        if row.start_at and row.end_at:
+            window_desc = f"{row.start_at:%Y-%m-%d %H:%M} → {row.end_at:%Y-%m-%d %H:%M}"
+        else:
+            window_desc = "—"
+    elif recurrence == "daily":
+        recurrence_label = "Daily"
+        window_desc = f"{row.start_time}–{row.end_time}"
+    else:
+        recurrence_label = "Weekly"
+        day = _WEEKDAY_NAMES[row.weekday] if row.weekday is not None and 0 <= row.weekday <= 6 else "?"
+        window_desc = f"{row.start_time}–{row.end_time} every {day}"
+    return {
+        "id": row.id,
+        "name": row.name or f"Window #{row.id}",
+        "recurrence": recurrence,
+        "recurrence_label": recurrence_label,
+        "window_desc": window_desc,
+        "status": row.status,
+        "enabled": bool(row.enabled),
+        "next_fire_at": _next_fire(row, now),
+        "snapshot_count": snapshot_count(row.active_snapshot),
+        "consecutive_failures": row.consecutive_failures or 0,
+        "last_error": row.last_error,
+        "created_at": row.created_at,
+        "created_by": row.created_by,
+    }
+
+
+def _fetch_windows(db, now):
+    """Fetch and group all windows for the windows page."""
+    from ..db import crud
+
+    rows = crud.list_windows(db, limit=500)
+    windows = [_window_display(w, now) for w in rows]
+    pending = sorted(
+        [w for w in windows if w["status"] == "pending"],
+        key=lambda w: (w["next_fire_at"] is None, w["next_fire_at"] or datetime.max),
+    )
+    active = [w for w in windows if w["status"] == "active"]
+    cancelled = [w for w in windows if w["status"] == "cancelled"]
+    expired = [w for w in windows if w["status"] == "expired"]
+    counts = {
+        "pending": len(pending),
+        "active": len(active),
+        "cancelled": len(cancelled),
+        "expired": len(expired),
+    }
+    return {
+        "pending_windows": pending,
+        "active_windows": active,
+        "cancelled_windows": cancelled,
+        "expired_windows": expired,
+        "counts": counts,
+    }
+
+
+def _upcoming_windows(db, now, limit=3):
+    """The next few pending windows (earliest fire first) for the dashboard widget."""
+    from ..db import crud
+
+    try:
+        rows = crud.list_windows(db, status="pending", enabled=True, limit=10)
+    except Exception:
+        return []
+    out = []
+    for w in rows:
+        next_fire = _next_fire(w, now)
+        if next_fire is None:
+            continue
+        display = _window_display(w, now)
+        display["next_fire_at"] = next_fire
+        out.append(display)
+    out.sort(key=lambda w: w["next_fire_at"])
+    return out[:limit]
+
+
+def _error_message(exc) -> str:
+    """Render a human-readable error message from a validation error."""
+    errors = getattr(exc, "errors", None)
+    if callable(errors):
+        errors = errors()
+    if errors:
+        parts = []
+        for err in errors:
+            loc = ".".join(str(p) for p in err.get("loc", ()))
+            msg = err.get("msg", "")
+            parts.append(f"{loc}: {msg}" if loc else msg)
+        return "; ".join(parts)
+    return str(exc)
+
+
+@router.get("/windows", response_class=HTMLResponse, include_in_schema=False)
+async def windows_page(
+    request: Request,
+    user: User = Depends(get_current_user_from_session),
+    db: Session = Depends(get_db),
+):
+    """Display the scheduled-windows page (admin-only)."""
+    _require_admin_web(user)
+    data = _fetch_windows(db, datetime.now())
+    return templates.TemplateResponse(
+        "windows.html",
+        {
+            "request": request,
+            "user": user,
+            "active_page": "windows",
+            "message": None,
+            "message_type": None,
+            **data,
+        },
+    )
+
+
+@router.post("/windows", include_in_schema=False)
+async def create_window_ui(
+    request: Request,
+    name: Optional[str] = Form(None),
+    recurrence: str = Form("daily"),
+    weekday: Optional[str] = Form(None),
+    start_time: Optional[str] = Form(None),
+    end_time: Optional[str] = Form(None),
+    start_at: Optional[str] = Form(None),
+    end_at: Optional[str] = Form(None),
+    user: User = Depends(get_current_user_from_session),
+    db: Session = Depends(get_db),
+):
+    """Create a shutdown window via HTMX (admin-only)."""
+    _require_admin_web(user)
+    from ..db import crud
+
+    now = datetime.now()
+
+    def _parse_dt(value):
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            return None
+        return datetime.fromisoformat(value)
+
+    try:
+        payload = {"name": name, "recurrence": recurrence}
+        if recurrence == "none":
+            payload["start_at"] = _parse_dt(start_at)
+            payload["end_at"] = _parse_dt(end_at)
+        else:
+            payload["start_time"] = (start_time or "").strip() or None
+            payload["end_time"] = (end_time or "").strip() or None
+            if weekday is not None and weekday.strip():
+                payload["weekday"] = int(weekday)
+        req = CreateWindowRequest(**payload)
+        check_future_window(req, now)
+    except Exception as exc:
+        data = _fetch_windows(db, now)
+        return templates.TemplateResponse(
+            "partials/window_list.html",
+            {"request": request, "user": user, "message": _error_message(exc), "message_type": "error", **data},
+        )
+
+    duplicate = crud.find_duplicate_window(
+        db,
+        name=req.name,
+        recurrence=req.recurrence,
+        weekday=req.weekday,
+        start_time=req.start_time,
+        end_time=req.end_time,
+        start_at=req.start_at,
+        end_at=req.end_at,
+    )
+    if duplicate is not None:
+        data = _fetch_windows(db, now)
+        return templates.TemplateResponse(
+            "partials/window_list.html",
+            {"request": request, "user": user, "message": "A window with the same name, recurrence and times already exists", "message_type": "error", **data},
+        )
+
+    row = crud.create_window(
+        db,
+        name=req.name,
+        recurrence=req.recurrence,
+        weekday=req.weekday,
+        start_time=req.start_time,
+        end_time=req.end_time,
+        start_at=req.start_at,
+        end_at=req.end_at,
+        enabled=True,
+        status="pending",
+        created_by=user.username if user else None,
+    )
+    crud.create_audit_log(
+        db,
+        action="window_create",
+        success=True,
+        user_id=user.id if user else None,
+        resource=str(row.id),
+        details=f"window '{row.name or row.id}' created (web)",
+        ip_address=get_client_ip(request),
+    )
+    data = _fetch_windows(db, now)
+    return templates.TemplateResponse(
+        "partials/window_list.html",
+        {"request": request, "user": user, "message": f"Window '{row.name or row.id}' created", "message_type": "success", **data},
+    )
+
+
+@router.delete("/windows/{window_id}", include_in_schema=False)
+async def cancel_window_ui(
+    request: Request,
+    window_id: int,
+    user: User = Depends(get_current_user_from_session),
+    db: Session = Depends(get_db),
+):
+    """Cancel a window (HTMX endpoint, admin-only)."""
+    _require_admin_web(user)
+    from ..db import crud
+
+    now = datetime.now()
+    row = crud.get_window(db, window_id)
+    if row is None:
+        msg, msg_type = "Window not found", "error"
+    elif row.status != "pending":
+        msg, msg_type = f"Window is {row.status} and cannot be cancelled", "error"
+    else:
+        crud.update_window_state(db, row, status="cancelled", enabled=False, active_snapshot=None)
+        crud.create_audit_log(
+            db,
+            action="window_cancel",
+            success=True,
+            user_id=user.id if user else None,
+            resource=str(row.id),
+            details=f"window '{row.name or row.id}' cancelled (web)",
+            ip_address=get_client_ip(request),
+        )
+        msg, msg_type = f"Window '{row.name or row.id}' cancelled", "success"
+    data = _fetch_windows(db, now)
+    return templates.TemplateResponse(
+        "partials/window_list.html",
+        {"request": request, "user": user, "message": msg, "message_type": msg_type, **data},
+    )
+

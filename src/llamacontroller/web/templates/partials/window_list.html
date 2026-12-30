@@ -1,0 +1,97 @@
+{% if not is_full_page %}
+{# HTMX responses also refresh the header counts, which sit outside the swap target #}
+{% for key, value in counts.items() %}
+<p id="count-{{ key }}" hx-swap-oob="true" class="text-2xl font-bold text-gray-900">{{ value }}</p>
+{% endfor %}
+{% endif %}
+{% if message %}
+<div class="mb-4 p-4 rounded-md {% if message_type == 'success' %}bg-green-50 border border-green-200{% else %}bg-red-50 border border-red-200{% endif %}">
+    <p class="text-sm {% if message_type == 'success' %}text-green-800{% else %}text-red-800{% endif %}">{{ message }}</p>
+</div>
+{% endif %}
+
+<!-- Pending -->
+<div class="bg-white shadow sm:rounded-lg mb-4">
+    <div class="px-4 py-4 border-b border-gray-200 flex items-center justify-between">
+        <h3 class="font-medium text-gray-900">Pending ({{ counts.pending }})</h3>
+    </div>
+    <ul class="divide-y divide-gray-200">
+        {% for w in pending_windows %}
+        <li class="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <p class="text-sm font-medium text-gray-900">
+                    {{ w.name }}
+                    {% if not w.enabled %}<span class="ml-2 text-xs font-medium text-yellow-700 bg-yellow-100 px-2 py-0.5 rounded-full">disabled</span>{% endif %}
+                </p>
+                <p class="text-xs text-gray-500">{{ w.recurrence_label }} — {{ w.window_desc }}</p>
+                <p class="text-xs text-gray-400">Next fire: {% if w.next_fire_at %}{{ w.next_fire_at.strftime('%Y-%m-%d %H:%M') }}{% else %}—{% endif %}</p>
+                {% if w.consecutive_failures > 0 %}<p class="text-xs text-red-600">Failed {{ w.consecutive_failures }} time(s)</p>{% endif %}
+            </div>
+            <button type="button" hx-delete="/windows/{{ w.id }}" hx-target="#window-list" hx-swap="innerHTML"
+                    class="text-sm text-red-600 hover:text-red-800 font-medium">Cancel</button>
+        </li>
+        {% else %}
+        <li class="px-4 py-6 text-sm text-gray-500">No pending windows</li>
+        {% endfor %}
+    </ul>
+</div>
+
+<!-- Active -->
+<div class="bg-white shadow sm:rounded-lg mb-4">
+    <div class="px-4 py-4 border-b border-gray-200 flex items-center justify-between">
+        <h3 class="font-medium text-gray-900">Active ({{ counts.active }})</h3>
+    </div>
+    <ul class="divide-y divide-gray-200">
+        {% for w in active_windows %}
+        <li class="px-4 py-3">
+            <p class="text-sm font-medium text-gray-900">{{ w.name }}</p>
+            <p class="text-xs text-gray-500">{{ w.recurrence_label }} — {{ w.window_desc }}</p>
+            <p class="text-xs text-gray-400">Next fire: {% if w.next_fire_at %}{{ w.next_fire_at.strftime('%Y-%m-%d %H:%M') }}{% else %}—{% endif %}</p>
+            <p class="text-xs text-gray-500 mt-1">{{ w.snapshot_count }} model{{ '' if w.snapshot_count == 1 else 's' }} will be reloaded</p>
+            {% if w.last_error %}<p class="text-xs text-red-600 mt-1">Last error: {{ w.last_error }}</p>{% endif %}
+        </li>
+        {% else %}
+        <li class="px-4 py-6 text-sm text-gray-500">No active windows</li>
+        {% endfor %}
+    </ul>
+</div>
+
+<!-- Cancelled -->
+<div class="bg-white shadow sm:rounded-lg mb-4">
+    <div class="px-4 py-4 border-b border-gray-200 flex items-center justify-between">
+        <h3 class="font-medium text-gray-900">Cancelled ({{ counts.cancelled }})</h3>
+    </div>
+    <ul class="divide-y divide-gray-200">
+        {% for w in cancelled_windows %}
+        <li class="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <p class="text-sm font-medium text-gray-500">{{ w.name }}</p>
+                <p class="text-xs text-gray-400">{{ w.recurrence_label }} — {{ w.window_desc }}</p>
+            </div>
+            <span class="text-xs font-medium text-gray-600 bg-gray-100 px-2 py-0.5 rounded-full">cancelled</span>
+        </li>
+        {% else %}
+        <li class="px-4 py-6 text-sm text-gray-500">No cancelled windows</li>
+        {% endfor %}
+    </ul>
+</div>
+
+<!-- Expired -->
+<div class="bg-white shadow sm:rounded-lg mb-4">
+    <div class="px-4 py-4 border-b border-gray-200 flex items-center justify-between">
+        <h3 class="font-medium text-gray-900">Expired ({{ counts.expired }})</h3>
+    </div>
+    <ul class="divide-y divide-gray-200">
+        {% for w in expired_windows %}
+        <li class="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <p class="text-sm font-medium text-gray-500">{{ w.name }}</p>
+                <p class="text-xs text-gray-400">{{ w.recurrence_label }} — {{ w.window_desc }}</p>
+            </div>
+            <span class="text-xs font-medium text-green-700 bg-green-100 px-2 py-0.5 rounded-full">expired</span>
+        </li>
+        {% else %}
+        <li class="px-4 py-6 text-sm text-gray-500">No expired windows</li>
+        {% endfor %}
+    </ul>
+</div>
