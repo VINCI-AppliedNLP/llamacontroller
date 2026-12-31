@@ -29,6 +29,7 @@ class GenerateResponse(BaseModel):
     created_at: str
     response: str
     done: bool
+    done_reason: Optional[str] = None
     context: Optional[List[int]] = None
     total_duration: Optional[int] = None
     load_duration: Optional[int] = None
@@ -58,6 +59,7 @@ class ChatResponse(BaseModel):
     created_at: str
     message: ChatMessage
     done: bool
+    done_reason: Optional[str] = None
     total_duration: Optional[int] = None
     load_duration: Optional[int] = None
     prompt_eval_count: Optional[int] = None
@@ -88,7 +90,8 @@ class TagsResponse(BaseModel):
 
 class ShowRequest(BaseModel):
     """Request to show model information (Ollama /api/show endpoint)."""
-    name: str = Field(..., description="Name of the model to show")
+    name: Optional[str] = Field(None, description="Name of the model to show")
+    model: Optional[str] = Field(None, description="Name of the model to show (newer Ollama clients)")
 
 class ShowResponse(BaseModel):
     """Response with model information."""

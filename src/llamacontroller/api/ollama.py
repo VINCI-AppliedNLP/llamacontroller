@@ -7,11 +7,13 @@ import logging
 import httpx
 import os
 from datetime import datetime
-from typing import AsyncIterator
+import json
+from typing import AsyncIterator, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import StreamingResponse, JSONResponse
+from fastapi.responses import StreamingResponse
 
-from ..core.lifecycle import ModelLifecycleManager
+from ..core.lifecycle import GpuInstance, ModelLifecycleManager
+from ..models.lifecycle import ProcessStatus
 from ..core.config import ConfigManager
 from ..models.ollama import (
     GenerateRequest,
@@ -29,7 +31,7 @@ from ..models.ollama import (
     DeleteRequest,
     ErrorResponse,
 )
-from .dependencies import get_lifecycle_manager, get_config_manager, verify_model_loaded
+from .dependencies import get_lifecycle_manager, get_config_manager
 from ..auth.dependencies import get_current_user
 from ..db.models import User
 
@@ -37,250 +39,313 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["ollama"])
 
-def _get_llama_cpp_url(config: ConfigManager) -> str:
-    """Get the llama.cpp server URL."""
+# Ollama option names llama.cpp accepts unchanged
+_PASSTHROUGH_OPTIONS = (
+    "temperature", "top_p", "top_k", "seed", "repeat_penalty", "stop",
+    "presence_penalty", "frequency_penalty",
+)
+_round_robin: Dict[str, int] = {}
+
+def _now() -> str:
+    return datetime.utcnow().isoformat() + "Z"
+
+
+def _ndjson(obj: dict) -> str:
+    return json.dumps(obj) + "\n"
+
+
+def _strip_tag(name: str) -> str:
+    return name[: -len(":latest")] if name.endswith(":latest") else name
+
+
+def _resolve_instance(lifecycle: ModelLifecycleManager, model_name: str) -> GpuInstance:
+    """
+    Find the running llama-server instance serving ``model_name``.
+
+    When the same model is loaded on several GPUs, requests rotate between them.
+    """
+    model_id = _strip_tag(model_name)
+    if lifecycle.config_manager.models.get_model(model_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Model not found: {model_name}",
+        )
+    matches = [i for i in lifecycle.gpu_instances.values() if i.model_id == model_id]
+    running = [i for i in matches if i.adapter.get_status() == ProcessStatus.RUNNING]
+    if not running:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Model '{model_name}' is not loaded. Load it first via /api/v1/models/load",
+        )
+    turn = _round_robin.get(model_id, 0)
+    _round_robin[model_id] = turn + 1
+    return running[turn % len(running)]
+
+
+def _target(config: ConfigManager, instance: GpuInstance, endpoint: str):
+    """Build the llama-server URL and auth headers for an instance."""
     host = config.llama_cpp.default_host
-    port = config.llama_cpp.default_port
-    return f"http://{host}:{port}"
+    if host in ("", "0.0.0.0"):
+        host = "127.0.0.1"
+    headers = {}
+    if config.llama_cpp.api_key:
+        headers["Authorization"] = f"Bearer {config.llama_cpp.api_key}"
+    return f"http://{host}:{instance.port}{endpoint}", headers
 
-async def _proxy_to_llama_cpp(
-    endpoint: str,
-    method: str,
-    config: ConfigManager,
-    json_data: dict | None = None,
-    stream: bool = False
-) -> httpx.Response:
-    """
-    Proxy a request to llama.cpp server.
-    
-    Args:
-        endpoint: API endpoint path
-        method: HTTP method (GET, POST, etc.)
-        config: ConfigManager instance
-        json_data: JSON data to send
-        stream: Whether to stream the response
-        
-    Returns:
-        httpx.Response from llama.cpp
-    """
-    base_url = _get_llama_cpp_url(config)
-    url = f"{base_url}{endpoint}"
-    
-    async with httpx.AsyncClient(timeout=300.0) as client:
-        if method.upper() == "GET":
-            response = await client.get(url)
-        elif method.upper() == "POST":
-            if stream:
-                response = await client.post(url, json=json_data, timeout=None)
-            else:
-                response = await client.post(url, json=json_data)
-        else:
-            raise ValueError(f"Unsupported HTTP method: {method}")
-        
-        return response
 
-async def _stream_llama_cpp_response(
-    endpoint: str,
-    json_data: dict,
-    config: ConfigManager
-) -> AsyncIterator[str]:
-    """
-    Stream responses from llama.cpp server.
-    
-    Args:
-        endpoint: API endpoint path
-        json_data: JSON data to send
-        config: ConfigManager instance
-        
-    Yields:
-        JSON strings for streaming response
-    """
-    base_url = _get_llama_cpp_url(config)
-    url = f"{base_url}{endpoint}"
-    
-    async with httpx.AsyncClient(timeout=None) as client:
-        async with client.stream("POST", url, json=json_data) as response:
-            async for line in response.aiter_lines():
-                if line:
-                    yield f"{line}\n"
+def _upstream_message(body: bytes) -> str:
+    text = body.decode("utf-8", "replace")
+    try:
+        err = json.loads(text).get("error", text)
+        if isinstance(err, dict):
+            err = err.get("message", text)
+        return f"llama.cpp error: {err}"
+    except (ValueError, AttributeError):
+        return f"llama.cpp error: {text}"
+
+
+def _upstream_failure(exc: Exception) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail=f"llama-server unreachable: {exc or type(exc).__name__}",
+    )
+
+
+async def _post_json(url: str, headers: dict, payload: dict) -> dict:
+    try:
+        async with httpx.AsyncClient(timeout=300.0) as client:
+            response = await client.post(url, json=payload, headers=headers)
+    except httpx.RequestError as exc:
+        raise _upstream_failure(exc)
+    if response.status_code != 200:
+        raise HTTPException(
+            status_code=response.status_code, detail=_upstream_message(response.content)
+        )
+    return response.json()
+
+
+async def _open_stream(url: str, headers: dict, payload: dict):
+    """POST and return (client, response) once upstream accepted the request."""
+    client = httpx.AsyncClient(timeout=httpx.Timeout(None, connect=10.0))
+    try:
+        request = client.build_request("POST", url, json=payload, headers=headers)
+        response = await client.send(request, stream=True)
+    except httpx.RequestError as exc:
+        await client.aclose()
+        raise _upstream_failure(exc)
+    if response.status_code != 200:
+        body = await response.aread()
+        await response.aclose()
+        await client.aclose()
+        raise HTTPException(
+            status_code=response.status_code, detail=_upstream_message(body)
+        )
+    return client, response
+
+
+async def _sse_events(response: httpx.Response) -> AsyncIterator[dict]:
+    """Yield decoded JSON payloads of llama.cpp server-sent events."""
+    async for line in response.aiter_lines():
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if not data or data == "[DONE]":
+            continue
+        try:
+            yield json.loads(data)
+        except ValueError:
+            continue
+
+
+def _ms_to_ns(value) -> int:
+    return int(float(value or 0) * 1_000_000)
+
+
+def _stats(timings: dict, prompt_tokens, predicted_tokens) -> dict:
+    prompt_ns = _ms_to_ns(timings.get("prompt_ms"))
+    eval_ns = _ms_to_ns(timings.get("predicted_ms"))
+    return {
+        "total_duration": prompt_ns + eval_ns,
+        "load_duration": 0,
+        "prompt_eval_count": prompt_tokens if prompt_tokens is not None else timings.get("prompt_n"),
+        "prompt_eval_duration": prompt_ns,
+        "eval_count": predicted_tokens if predicted_tokens is not None else timings.get("predicted_n"),
+        "eval_duration": eval_ns,
+    }
+
+
+def _sampling_options(options: Optional[dict], max_tokens_key: str) -> dict:
+    """Map Ollama options onto llama.cpp / OpenAI sampling parameters."""
+    mapped = {}
+    for key, value in (options or {}).items():
+        if key == "num_predict":
+            mapped[max_tokens_key] = value
+        elif key in _PASSTHROUGH_OPTIONS:
+            mapped[key] = value
+    return mapped
+
+
+async def _stream_response(client, response, events) -> AsyncIterator[str]:
+    try:
+        async for chunk in events:
+            yield chunk
+    except httpx.HTTPError as exc:
+        yield _ndjson({"error": f"llama-server stream failed: {exc}"})
+    finally:
+        await response.aclose()
+        await client.aclose()
+
+
+async def _generate_stream(model: str, response: httpx.Response) -> AsyncIterator[str]:
+    final = {}
+    async for event in _sse_events(response):
+        if event.get("stop"):
+            final = event
+            break
+        yield _ndjson(
+            {
+                "model": model,
+                "created_at": _now(),
+                "response": event.get("content", ""),
+                "done": False,
+            }
+        )
+    done = {
+        "model": model,
+        "created_at": _now(),
+        "response": final.get("content", ""),
+        "done": True,
+        "done_reason": "length" if final.get("stop_type") == "limit" else "stop",
+    }
+    done.update(
+        _stats(
+            final.get("timings", {}),
+            final.get("tokens_evaluated"),
+            final.get("tokens_predicted"),
+        )
+    )
+    yield _ndjson(done)
+
+
+async def _chat_stream(model: str, response: httpx.Response) -> AsyncIterator[str]:
+    finish = None
+    usage: dict = {}
+    timings: dict = {}
+    async for event in _sse_events(response):
+        usage = event.get("usage") or usage
+        timings = event.get("timings") or timings
+        for choice in event.get("choices") or []:
+            finish = choice.get("finish_reason") or finish
+            content = (choice.get("delta") or {}).get("content")
+            if content:
+                yield _ndjson(
+                    {
+                        "model": model,
+                        "created_at": _now(),
+                        "message": {"role": "assistant", "content": content},
+                        "done": False,
+                    }
+                )
+    done = {
+        "model": model,
+        "created_at": _now(),
+        "message": {"role": "assistant", "content": ""},
+        "done": True,
+        "done_reason": "length" if finish == "length" else "stop",
+    }
+    done.update(_stats(timings, usage.get("prompt_tokens"), usage.get("completion_tokens")))
+    yield _ndjson(done)
+
 
 @router.post("/generate")
 async def generate(
     request: GenerateRequest,
-    lifecycle: ModelLifecycleManager = Depends(verify_model_loaded),
-    config: ConfigManager = Depends(get_config_manager),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    lifecycle: ModelLifecycleManager = Depends(get_lifecycle_manager),
+    config: ConfigManager = Depends(get_config_manager)
 ):
     """
     Generate completion from a prompt (Ollama-compatible endpoint).
-    
-    Args:
-        request: GenerateRequest with prompt and options
-        
-    Returns:
-        StreamingResponse or JSONResponse with generated text
+
+    The request is routed to the llama-server instance that has
+    ``request.model`` loaded.
     """
-    try:
-        logger.info(f"Generate request for model: {request.model}")
-        
-        # Transform Ollama request to llama.cpp format
-        llama_request = {
-            "prompt": request.prompt,
-            "stream": request.stream if request.stream is not None else True,
-        }
-        
-        # Add optional parameters
-        if request.system:
-            llama_request["system_prompt"] = request.system
-        
-        if request.options:
-            # Map Ollama options to llama.cpp parameters
-            if "temperature" in request.options:
-                llama_request["temperature"] = request.options["temperature"]
-            if "top_p" in request.options:
-                llama_request["top_p"] = request.options["top_p"]
-            if "top_k" in request.options:
-                llama_request["top_k"] = request.options["top_k"]
-            if "num_predict" in request.options:
-                llama_request["n_predict"] = request.options["num_predict"]
-        
-        # Stream or non-stream response
-        if llama_request["stream"]:
-            # Return streaming response
-            return StreamingResponse(
-                _stream_llama_cpp_response("/completion", llama_request, config),
-                media_type="application/x-ndjson"
-            )
-        else:
-            # Return single response
-            response = await _proxy_to_llama_cpp(
-                "/completion",
-                "POST",
-                config,
-                json_data=llama_request,
-                stream=False
-            )
-            
-            if response.status_code != 200:
-                raise HTTPException(
-                    status_code=response.status_code,
-                    detail=f"llama.cpp error: {response.text}"
-                )
-            
-            # Transform llama.cpp response to Ollama format
-            llama_response = response.json()
-            
-            ollama_response = GenerateResponse(
-                model=request.model,
-                created_at=datetime.utcnow().isoformat() + "Z",
-                response=llama_response.get("content", ""),
-                done=True,
-                context=request.context,
-                total_duration=llama_response.get("timings", {}).get("total_ms"),
-                load_duration=llama_response.get("timings", {}).get("load_ms"),
-                prompt_eval_count=llama_response.get("timings", {}).get("prompt_n"),
-                prompt_eval_duration=llama_response.get("timings", {}).get("prompt_ms"),
-                eval_count=llama_response.get("timings", {}).get("predicted_n"),
-                eval_duration=llama_response.get("timings", {}).get("predicted_ms"),
-            )
-            
-            return ollama_response
-            
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Generate request failed: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Generation failed: {str(e)}"
+    logger.info(f"Generate request for model: {request.model}")
+    instance = _resolve_instance(lifecycle, request.model)
+    stream = request.stream if request.stream is not None else True
+    prompt = f"{request.system}\n\n{request.prompt}" if request.system else request.prompt
+    llama_request = {"prompt": prompt, "stream": stream}
+    llama_request.update(_sampling_options(request.options, "n_predict"))
+    url, headers = _target(config, instance, "/completion")
+
+    if stream:
+        client, response = await _open_stream(url, headers, llama_request)
+        return StreamingResponse(
+            _stream_response(client, response, _generate_stream(request.model, response)),
+            media_type="application/x-ndjson",
         )
+
+    data = await _post_json(url, headers, llama_request)
+    return GenerateResponse(
+        model=request.model,
+        created_at=_now(),
+        response=data.get("content", ""),
+        done=True,
+        done_reason="length" if data.get("stop_type") == "limit" else "stop",
+        context=request.context,
+        **_stats(
+            data.get("timings", {}), data.get("tokens_evaluated"), data.get("tokens_predicted")
+        ),
+    )
+
 
 @router.post("/chat")
 async def chat(
     request: ChatRequest,
-    lifecycle: ModelLifecycleManager = Depends(verify_model_loaded),
-    config: ConfigManager = Depends(get_config_manager),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    lifecycle: ModelLifecycleManager = Depends(get_lifecycle_manager),
+    config: ConfigManager = Depends(get_config_manager)
 ):
     """
     Chat completion endpoint (Ollama-compatible).
-    
-    Args:
-        request: ChatRequest with messages
-        
-    Returns:
-        StreamingResponse or JSONResponse with chat completion
+
+    The request is routed to the llama-server instance that has
+    ``request.model`` loaded and sent to its OpenAI-compatible chat endpoint.
     """
-    try:
-        logger.info(f"Chat request for model: {request.model}")
-        
-        # Transform messages to llama.cpp format
-        # llama.cpp uses a different chat format, we need to convert
-        messages_for_llama = []
-        for msg in request.messages:
-            messages_for_llama.append({
-                "role": msg.role,
-                "content": msg.content
-            })
-        
-        llama_request = {
-            "messages": messages_for_llama,
-            "stream": request.stream if request.stream is not None else True,
-        }
-        
-        if request.options:
-            if "temperature" in request.options:
-                llama_request["temperature"] = request.options["temperature"]
-            if "top_p" in request.options:
-                llama_request["top_p"] = request.options["top_p"]
-        
-        # Use chat endpoint if available, otherwise use completion
-        endpoint = "/v1/chat/completions"  # OpenAI-compatible endpoint
-        
-        if llama_request["stream"]:
-            return StreamingResponse(
-                _stream_llama_cpp_response(endpoint, llama_request, config),
-                media_type="application/x-ndjson"
-            )
-        else:
-            response = await _proxy_to_llama_cpp(
-                endpoint,
-                "POST",
-                config,
-                json_data=llama_request,
-                stream=False
-            )
-            
-            if response.status_code != 200:
-                raise HTTPException(
-                    status_code=response.status_code,
-                    detail=f"llama.cpp error: {response.text}"
-                )
-            
-            llama_response = response.json()
-            
-            # Extract assistant message
-            assistant_content = ""
-            if "choices" in llama_response and len(llama_response["choices"]) > 0:
-                assistant_content = llama_response["choices"][0].get("message", {}).get("content", "")
-            
-            ollama_response = ChatResponse(
-                model=request.model,
-                created_at=datetime.utcnow().isoformat() + "Z",
-                message=ChatMessage(role="assistant", content=assistant_content, images=None),
-                done=True,
-            )
-            
-            return ollama_response
-            
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Chat request failed: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Chat failed: {str(e)}"
+    logger.info(f"Chat request for model: {request.model}")
+    instance = _resolve_instance(lifecycle, request.model)
+    stream = request.stream if request.stream is not None else True
+    llama_request = {
+        "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+        "stream": stream,
+    }
+    llama_request.update(_sampling_options(request.options, "max_tokens"))
+    url, headers = _target(config, instance, "/v1/chat/completions")
+
+    if stream:
+        client, response = await _open_stream(url, headers, llama_request)
+        return StreamingResponse(
+            _stream_response(client, response, _chat_stream(request.model, response)),
+            media_type="application/x-ndjson",
         )
+
+    data = await _post_json(url, headers, llama_request)
+    choice = (data.get("choices") or [{}])[0]
+    usage = data.get("usage") or {}
+    return ChatResponse(
+        model=request.model,
+        created_at=_now(),
+        message=ChatMessage(
+            role="assistant",
+            content=(choice.get("message") or {}).get("content") or "",
+            images=None,
+        ),
+        done=True,
+        done_reason="length" if choice.get("finish_reason") == "length" else "stop",
+        **_stats(
+            data.get("timings", {}), usage.get("prompt_tokens"), usage.get("completion_tokens")
+        ),
+    )
 
 @router.get("/tags")
 async def list_models(
@@ -345,12 +410,18 @@ async def show_model(
     """
     try:
         # Find model by ID
-        model_config = lifecycle.config_manager.models.get_model(request.name)
+        wanted = request.name or request.model
+        if not wanted:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Either 'name' or 'model' is required"
+            )
+        model_config = lifecycle.config_manager.models.get_model(_strip_tag(wanted))
         
         if model_config is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Model not found: {request.name}"
+                detail=f"Model not found: {wanted}"
             )
         
         # Build modelfile representation
@@ -412,32 +483,26 @@ async def list_running_models(
         ProcessResponse with running models
     """
     try:
-        current_model = lifecycle.get_current_model()
+        running_models = []
+        for instance in list(lifecycle.gpu_instances.values()):
+            model = instance.model_config
+            size = os.path.getsize(model.path) if os.path.exists(model.path) else 0
+            running_models.append(RunningModel(
+                name=model.id,
+                model=model.id,
+                size=size,
+                digest=f"sha256:{model.id}",
+                details=ModelDetails(
+                    format="gguf",
+                    family=model.metadata.family or "unknown",
+                    parameter_size=model.metadata.parameter_count or "unknown",
+                    quantization_level=model.metadata.quantization or "unknown"
+                ),
+                expires_at=datetime.utcnow().isoformat() + "Z",
+                size_vram=instance.memory_used_mb * 1024 * 1024
+            ))
         
-        if current_model is None:
-            return ProcessResponse(models=[])
-        
-        # Get file size
-        size = 0
-        if os.path.exists(current_model.path):
-            size = os.path.getsize(current_model.path)
-        
-        running_model = RunningModel(
-            name=current_model.id,
-            model=current_model.id,
-            size=size,
-            digest=f"sha256:{current_model.id}",
-            details=ModelDetails(
-                format="gguf",
-                family=current_model.metadata.family or "unknown",
-                parameter_size=current_model.metadata.parameter_count or "unknown",
-                quantization_level=current_model.metadata.quantization or "unknown"
-            ),
-            expires_at=datetime.utcnow().isoformat() + "Z",
-            size_vram=0  # VRAM size not tracked yet
-        )
-        
-        return ProcessResponse(models=[running_model])
+        return ProcessResponse(models=running_models)
         
     except Exception as e:
         logger.error(f"Failed to list running models: {e}")
