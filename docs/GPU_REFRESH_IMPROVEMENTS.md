@@ -1,3 +1,4 @@
+{% raw %}
 # GPU Refresh and Load Protection Improvements
 
 ## 概述
@@ -159,3 +160,5 @@
 
 - 实施日期: 2025-11-14
 - 影响范围: Web UI, GPU管理, 模型生命周期管理
+
+{% endraw %}

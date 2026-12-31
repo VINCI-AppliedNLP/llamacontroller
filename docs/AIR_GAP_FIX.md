@@ -1,3 +1,4 @@
+{% raw %}
 # Air-Gap Machine Fix
 
 ## Problem Identified
@@ -190,3 +191,5 @@ For production optimization:
 3. **Versioning**: Consider adding version numbers to filenames (e.g., `tailwind-4.0.0.min.css`) for cache busting during updates.
 
 4. **Swagger UI Preset**: The `swagger-ui-standalone-preset.js` is currently downloaded but not used. It's included for potential future use or if you want to customize the Swagger UI layout.
+
+{% endraw %}
