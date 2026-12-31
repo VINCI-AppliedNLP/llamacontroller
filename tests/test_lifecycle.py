@@ -123,6 +123,97 @@ class TestModelLifecycleManager:
         assert current is None
 
 
+class TestConcurrentLoadAndRecovery:
+    """Concurrent loads must not start duplicate servers; recovered processes must be managed."""
+
+    @staticmethod
+    def _manager(monkeypatch):
+        config_manager = ConfigManager(config_dir="./config")
+        config_manager.load_config()
+        manager = ModelLifecycleManager(config_manager)
+        started = []
+
+        class FakeAdapter:
+            def __init__(self, config):
+                self.port = config.default_port
+                self.process = None
+
+            def start_server(self, **kwargs):
+                started.append(self.port)
+
+            def stop_server(self, **kwargs):
+                return True
+
+            def get_pid(self):
+                return 4242
+
+        async def ready(adapter, timeout=60):
+            await asyncio.sleep(0.05)
+            return True
+
+        monkeypatch.setattr("llamacontroller.core.lifecycle.LlamaCppAdapter", FakeAdapter)
+        monkeypatch.setattr(manager, "_wait_for_ready", ready)
+        monkeypatch.setattr(manager, "_is_port_in_use", lambda port, host="127.0.0.1": False)
+        monkeypatch.setattr(
+            manager, "_query_gpu_memory", lambda gpu_id: {"memory_used": 0, "memory_total": 1}
+        )
+        monkeypatch.setattr(manager, "_get_instance_status", AsyncMock(return_value=None))
+        monkeypatch.setattr(
+            "llamacontroller.core.lifecycle.LoadModelResponse", lambda **kw: kw
+        )
+        return manager, started
+
+    @pytest.mark.asyncio
+    async def test_concurrent_same_model_loads_start_one_server(self, monkeypatch):
+        manager, started = self._manager(monkeypatch)
+
+        results = await asyncio.gather(
+            manager.load_model("phi-4-reasoning", "0"),
+            manager.load_model("phi-4-reasoning", "0"),
+            return_exceptions=True,
+        )
+
+        assert len(started) == 1
+        assert sum(isinstance(r, LifecycleError) for r in results) == 1
+        assert list(manager.gpu_instances) == ["0:phi-4-reasoning"]
+
+    @pytest.mark.asyncio
+    async def test_concurrent_loads_get_distinct_ports(self, monkeypatch):
+        manager, started = self._manager(monkeypatch)
+
+        await asyncio.gather(
+            manager.load_model("phi-4-reasoning", "0"),
+            manager.load_model("qwen3-coder-30b", "0"),
+        )
+
+        assert len(set(started)) == 2
+        assert not manager._reserved_ports and not manager._loading_keys
+
+    def test_recovered_process_is_reattached(self, monkeypatch):
+        from datetime import datetime
+        from llamacontroller.core.process_registry import ProcessRegistry
+
+        config_manager = ConfigManager(config_dir="./config")
+        config_manager.load_config()
+        registry = ProcessRegistry()
+        registry.register_process(
+            gpu_id="1:phi-4-reasoning", pid=4242, model_id="phi-4-reasoning",
+            model_name="Phi-4", model_path="p", port=8088, command_line=["x"],
+        )
+        monkeypatch.setattr(ProcessRegistry, "verify_all_processes", lambda self: {"1:phi-4-reasoning": True})
+        attached = []
+        monkeypatch.setattr(
+            "llamacontroller.core.lifecycle.LlamaCppAdapter.attach_to_process",
+            lambda self, pid, port, host=None, started_at=None: attached.append((pid, port)),
+        )
+
+        manager = ModelLifecycleManager(config_manager)
+
+        assert attached == [(4242, 8088)]
+        assert list(manager.gpu_instances) == ["1:phi-4-reasoning"]
+        assert manager.gpu_instances["1:phi-4-reasoning"].port == 8088
+
+
 class TestModelLifecycleManagerIntegration:
     """Integration tests that actually start llama-server (optional)."""
     

@@ -68,7 +68,9 @@ class ModelLifecycleManager:
         """
         self.config_manager = config_manager
         self.gpu_instances: Dict[str, GpuInstance] = {}
-        
+        # Instance keys and ports of loads currently in progress (guards concurrent loads)
+        self._loading_keys: set = set()
+        self._reserved_ports: set = set()
         # Initialize GPU detector
         gpu_config = config_manager.llama_cpp.gpu_detection
         self.gpu_detector = GpuDetector(
@@ -150,8 +152,7 @@ class ModelLifecycleManager:
                         f"Recovered running process: GPU {gpu_id}, "
                         f"PID {entry.pid}, Model {entry.model_id}"
                     )
-                    # Note: We track that the process exists but don't reattach to it
-                    # The user will need to manually unload these processes if needed
+                    self._reattach_instance(gpu_id, entry)
             else:
                 logger.warning(f"Process for GPU {gpu_id} is no longer running, cleaning up registry")
                 self.process_registry.unregister_process(gpu_id)
@@ -160,6 +161,41 @@ class ModelLifecycleManager:
         if recovered_count > 0:
             logger.info(f"Recovered {recovered_count} running processes")
     
+    def _reattach_instance(self, key: str, entry) -> None:
+        """Rebuild a managed GpuInstance for a recovered llama-server process."""
+        model_config = self.config_manager.models.get_model(entry.model_id)
+        if model_config is None:
+            logger.warning(
+                f"Recovered process {entry.pid} runs unknown model '{entry.model_id}'; "
+                f"it cannot be managed from the UI"
+            )
+            return
+        try:
+            if ':' in key:
+                gpu_id = self._normalize_gpu_id(self._parse_instance_key(key)[0])
+            else:
+                gpu_id = self._normalize_gpu_id(key)
+            instance_key = self._make_instance_key(gpu_id, entry.model_id)
+            adapter = LlamaCppAdapter(self.config_manager.llama_cpp.model_copy(deep=True))
+            adapter.attach_to_process(entry.pid, entry.port, started_at=entry.started_at)
+        except (LifecycleError, AdapterError) as e:
+            logger.warning(f"Could not re-attach to recovered process {entry.pid}: {e}")
+            return
+
+        self.gpu_instances[instance_key] = GpuInstance(
+            gpu_id=gpu_id,
+            port=entry.port,
+            adapter=adapter,
+            model_id=entry.model_id,
+            model_config=model_config,
+            load_time=entry.started_at
+        )
+        if instance_key != key:
+            self.process_registry.unregister_process(key)
+            self.process_registry.processes[instance_key] = entry
+            entry.gpu_id = instance_key
+            self.process_registry.save()
+
     @staticmethod
     def estimate_model_memory_mb(model_path: str) -> int:
         """
@@ -232,7 +268,7 @@ class ModelLifecycleManager:
         base_port = self.get_port_for_gpu(gpu_id)
         
         # Collect ports already used by our instances
-        used_ports = {inst.port for inst in self.gpu_instances.values()}
+        used_ports = {inst.port for inst in self.gpu_instances.values()} | self._reserved_ports
         
         port = base_port
         max_attempts = 100
@@ -347,6 +383,11 @@ class ModelLifecycleManager:
             logger.warning(f"Failed to query GPU memory for {gpu_id}: {e}")
             return {'memory_used': 0, 'memory_total': 0}
     
+    @property
+    def loading_keys(self) -> set:
+        """Instance keys whose load is still in progress."""
+        return set(self._loading_keys)
+
     async def load_model(
         self, 
         model_id: str, 
@@ -369,16 +410,23 @@ class ModelLifecycleManager:
         """
         logger.info(f"Loading model '{model_id}' on GPU {gpu_id}")
         
+        loading_key = None
+        reserved_port = None
+        adapter = None
+        registered = False
+        
         try:
             # Normalize GPU ID
             normalized_gpu_id = self._normalize_gpu_id(gpu_id)
             instance_key = self._make_instance_key(normalized_gpu_id, model_id)
             
-            # Check if this exact model is already loaded on this GPU
-            if instance_key in self.gpu_instances:
+            # Check if this exact model is already loaded (or loading) on this GPU
+            if instance_key in self.gpu_instances or instance_key in self._loading_keys:
                 raise LifecycleError(
                     f"Model '{model_id}' is already loaded on GPU {normalized_gpu_id}"
                 )
+            self._loading_keys.add(instance_key)
+            loading_key = instance_key
             
             # Get model configuration
             model_config = self.config_manager.models.get_model(model_id)
@@ -390,6 +438,8 @@ class ModelLifecycleManager:
             
             # Find an available port (auto-increment if configured port is occupied)
             port = self._find_available_port(normalized_gpu_id)
+            self._reserved_ports.add(port)
+            reserved_port = port
             logger.info(f"Using port {port} for model '{model_id}' on GPU {normalized_gpu_id}")
             
             # Create llama.cpp config copy with specific port
@@ -404,7 +454,7 @@ class ModelLifecycleManager:
                 adapter.start_server(
                     model_path=model_config.path,
                     params=model_config.parameters,
-                    gpu_id=gpu_id
+                    gpu_id=normalized_gpu_id
                 )
             except AdapterError as e:
                 raise LifecycleError(f"Failed to start server: {e}")
@@ -414,8 +464,12 @@ class ModelLifecycleManager:
             ready = await self._wait_for_ready(adapter, timeout=180)
             
             if not ready:
-                adapter.stop_server()
-                raise LifecycleError("Server failed to become ready within timeout")
+                if adapter.process is not None and adapter.process.poll() is not None:
+                    detail = "Server process exited during startup"
+                else:
+                    detail = "Server failed to become ready within timeout"
+                tail = " | ".join(adapter.get_logs(lines=5))
+                raise LifecycleError(f"{detail}: {tail}" if tail else detail)
             
             # Create and store GPU instance with composite key
             instance = GpuInstance(
@@ -427,6 +481,7 @@ class ModelLifecycleManager:
                 load_time=datetime.now()
             )
             self.gpu_instances[instance_key] = instance
+            registered = True
             
             # Register process in registry
             pid = adapter.get_pid()
@@ -471,10 +526,29 @@ class ModelLifecycleManager:
             )
             
         except LifecycleError:
+            self._cleanup_failed_load(adapter, registered)
             raise
-        except Exception as e:
+        except BaseException as e:
+            self._cleanup_failed_load(adapter, registered)
+            if not isinstance(e, Exception):
+                raise
             logger.error(f"Unexpected error loading model: {e}")
             raise LifecycleError(f"Failed to load model: {e}")
+        finally:
+            if loading_key is not None:
+                self._loading_keys.discard(loading_key)
+            if reserved_port is not None:
+                self._reserved_ports.discard(reserved_port)
+
+    @staticmethod
+    def _cleanup_failed_load(adapter: Optional[LlamaCppAdapter], registered: bool) -> None:
+        """Stop a half-started llama-server so a failed load leaves no orphan process."""
+        if adapter is None or registered:
+            return
+        try:
+            adapter.stop_server(graceful=False, timeout=5)
+        except Exception as e:
+            logger.warning(f"Failed to clean up llama-server after failed load: {e}")
     
     async def unload_model(self, instance_key: str) -> UnloadModelResponse:
         """
@@ -875,7 +949,7 @@ class ModelLifecycleManager:
                     return [f"No model loaded on GPU {gpu_id}"]
                 instance = self.gpu_instances[matching[0]]
         lines = min(lines, 300)
-        logger.info(f"Getting logs from GPU {normalized_gpu_id}, model: {instance.model_id}")
+        logger.info(f"Getting logs from GPU {instance.gpu_id}, model: {instance.model_id}")
         log_lines = instance.adapter.get_logs(lines=lines)
         logger.info(f"Retrieved {len(log_lines)} log lines")
         return log_lines

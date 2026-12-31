@@ -64,7 +64,7 @@ def get_window_scheduler() -> WindowScheduler:
     """
     if _window_scheduler is None:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Window scheduler not initialized"
         )
     return _window_scheduler
@@ -118,7 +118,7 @@ async def verify_model_loaded(
     Raises:
         HTTPException: If no model is loaded
     """
-    if lifecycle.current_model is None:
+    if lifecycle.get_current_model() is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="No model is currently loaded"

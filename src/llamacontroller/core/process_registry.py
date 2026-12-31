@@ -209,9 +209,16 @@ class ProcessRegistry:
                 self.save()
                 return False
             
-            # Verify it's actually llama-server
+            # Verify it's actually llama-server (the process may be a launcher wrapper,
+            # so also look at the command line)
             process_name = process.name().lower()
-            if 'llama' not in process_name and 'server' not in process_name:
+            try:
+                cmdline = ' '.join(process.cmdline()).lower()
+            except psutil.Error:
+                cmdline = ''
+            if not any(
+                'llama' in text or 'server' in text for text in (process_name, cmdline)
+            ):
                 logger.warning(
                     f"Process {entry.pid} ({process_name}) does not appear to be llama-server"
                 )

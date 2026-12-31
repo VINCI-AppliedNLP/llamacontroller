@@ -9,6 +9,7 @@ import time
 import logging
 import signal
 import httpx
+import psutil
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Union
 from datetime import datetime
@@ -22,6 +23,50 @@ logger = logging.getLogger(__name__)
 class AdapterError(Exception):
     """Exception raised for adapter errors."""
     pass
+
+class _AttachedProcess:
+    """Popen-like handle for an already running process (e.g. recovered after an app restart)."""
+
+    def __init__(self, pid: int):
+        self.pid = pid
+        self.stdout = None
+        self._proc = psutil.Process(pid)
+
+    def _tree(self) -> List[psutil.Process]:
+        procs = [self._proc]
+        try:
+            procs.extend(self._proc.children(recursive=True))
+        except psutil.Error:
+            pass
+        return procs
+
+    def poll(self) -> Optional[int]:
+        try:
+            if self._proc.is_running() and self._proc.status() != psutil.STATUS_ZOMBIE:
+                return None
+        except psutil.Error:
+            pass
+        return 0
+
+    def _signal(self, kill: bool) -> None:
+        for proc in self._tree():
+            try:
+                proc.kill() if kill else proc.terminate()
+            except psutil.Error:
+                pass
+
+    def terminate(self) -> None:
+        self._signal(kill=False)
+
+    def kill(self) -> None:
+        self._signal(kill=True)
+
+    def wait(self, timeout: Optional[float] = None) -> int:
+        _, alive = psutil.wait_procs(self._tree(), timeout=timeout)
+        if alive:
+            raise subprocess.TimeoutExpired(str(self.pid), timeout)
+        return 0
+
 
 class LlamaCppAdapter:
     """
@@ -191,6 +236,44 @@ class LlamaCppAdapter:
             logger.error(f"Failed to start llama-server: {e}")
             raise AdapterError(f"Failed to start server: {e}")
     
+    def attach_to_process(
+        self,
+        pid: int,
+        port: int,
+        host: Optional[str] = None,
+        started_at: Optional[datetime] = None
+    ) -> None:
+        """
+        Adopt an already running llama-server process (used for recovery after restart).
+
+        Raises:
+            AdapterError: If the process does not exist
+        """
+        try:
+            process = _AttachedProcess(pid)
+        except psutil.Error as e:
+            raise AdapterError(f"Cannot attach to PID {pid}: {e}")
+
+        host = host or self.config.default_host
+        client_host = "127.0.0.1" if host == "0.0.0.0" else host
+        self.process = process
+        self.start_time = started_at or datetime.now()
+        self.log_buffer.append(
+            f"[llamacontroller] Re-attached to existing llama-server PID {pid}; "
+            f"output from before the re-attach is not available"
+        )
+        self.http_client = httpx.AsyncClient(
+            base_url=f"http://{client_host}:{port}",
+            timeout=30.0
+        )
+        with self._lock:
+            self.status = ProcessStatus.RUNNING
+
+        self.stop_monitoring.clear()
+        self.monitor_thread = threading.Thread(target=self._monitor_process, daemon=True)
+        self.monitor_thread.start()
+        logger.info(f"Attached to existing llama-server PID {pid} on port {port}")
+
     def stop_server(self, graceful: bool = True, timeout: int = 30) -> bool:
         """
         Stop the llama-server process.
