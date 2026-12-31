@@ -1,70 +1,70 @@
-# LlamaController 快速启动指南
+# LlamaController Quick Start Guide
 
-本指南帮助你快速启动并测试 LlamaController API。
+This guide helps you quickly start and test the LlamaController API.
 
-## 前提条件
+## Prerequisites
 
-1. **Python 环境**
+1. **Python environment**
    ```bash
    conda activate llama.cpp
    ```
 
-2. **安装依赖**
+2. **Install dependencies**
    ```bash
    pip install -r requirements.txt
    ```
 
-3. **配置文件**
-   确保以下配置文件存在：
+3. **Configuration files**
+   Make sure the following configuration files exist:
    - `config/llamacpp-config.yaml`
    - `config/models-config.yaml`
    - `config/auth-config.yaml`
 
-## 启动服务器
+## Start the Server
 
-### 方法 1: 使用 Python 模块
+### Method 1: Use the Python module
 ```bash
 python -m src.llamacontroller.main
 ```
 
-### 方法 2: 使用 uvicorn 直接运行
+### Method 2: Run directly with uvicorn
 ```bash
 uvicorn src.llamacontroller.main:app --host 0.0.0.0 --port 3000 --reload
 ```
 
-服务器将在 http://localhost:3000 启动
+The server will start at http://localhost:3000
 
-## 访问 API 文档
+## Access the API Documentation
 
-启动服务器后，访问以下 URL：
+After starting the server, visit the following URLs:
 
 - **Swagger UI**: http://localhost:3000/docs
 - **ReDoc**: http://localhost:3000/redoc
 - **OpenAPI JSON**: http://localhost:3000/openapi.json
 
-## 测试 API 端点
+## Test API Endpoints
 
-### 1. 基础健康检查
+### 1. Basic health check
 
 ```bash
-# 应用健康检查
+# Application health check
 curl http://localhost:3000/health
 
-# 模型健康检查
+# Model health check
 curl http://localhost:3000/api/v1/health
 ```
 
-### 2. 列出可用模型
+### 2. List available models
 
 ```bash
 # LlamaController API
 curl http://localhost:3000/api/v1/models
 
-# Ollama 兼容 API
+# Ollama-compatible API
 curl http://localhost:3000/api/tags
 ```
 
-### 3. 加载模型
+### 3. Load a model
 
 ```bash
 curl -X POST http://localhost:3000/api/v1/models/load \
@@ -72,13 +72,13 @@ curl -X POST http://localhost:3000/api/v1/models/load \
   -d '{"model_id": "phi-4-reasoning"}'
 ```
 
-### 4. 获取模型状态
+### 4. Get model status
 
 ```bash
 curl http://localhost:3000/api/v1/models/status
 ```
 
-### 5. 切换模型
+### 5. Switch models
 
 ```bash
 curl -X POST http://localhost:3000/api/v1/models/switch \
@@ -86,10 +86,10 @@ curl -X POST http://localhost:3000/api/v1/models/switch \
   -d '{"model_id": "qwen3-coder-30b"}'
 ```
 
-### 6. 文本生成（Ollama 兼容）
+### 6. Text generation (Ollama-compatible)
 
 ```bash
-# 非流式
+# Non-streaming
 curl -X POST http://localhost:3000/api/generate \
   -H "Content-Type: application/json" \
   -d '{
@@ -98,7 +98,7 @@ curl -X POST http://localhost:3000/api/generate \
     "stream": false
   }'
 
-# 流式
+# Streaming
 curl -X POST http://localhost:3000/api/generate \
   -H "Content-Type: application/json" \
   -d '{
@@ -108,7 +108,7 @@ curl -X POST http://localhost:3000/api/generate \
   }'
 ```
 
-### 7. 聊天补全（Ollama 兼容）
+### 7. Chat completion (Ollama-compatible)
 
 ```bash
 curl -X POST http://localhost:3000/api/chat \
@@ -122,58 +122,58 @@ curl -X POST http://localhost:3000/api/chat \
   }'
 ```
 
-### 8. 查看运行中的模型
+### 8. View running models
 
 ```bash
-# Ollama 兼容
+# Ollama-compatible
 curl http://localhost:3000/api/ps
 ```
 
-### 9. 卸载模型
+### 9. Unload a model
 
 ```bash
 curl -X POST http://localhost:3000/api/v1/models/unload
 ```
 
-### 10. 获取服务器日志
+### 10. Get server logs
 
 ```bash
 curl http://localhost:3000/api/v1/logs?lines=50
 ```
 
-## 使用 Python 客户端
+## Using the Python Client
 
-### 基础示例
+### Basic example
 
 ```python
 import requests
 
 BASE_URL = "http://localhost:3000"
 
-# 列出模型
+# List models
 response = requests.get(f"{BASE_URL}/api/v1/models")
 print(response.json())
 
-# 加载模型
+# Load a model
 response = requests.post(
     f"{BASE_URL}/api/v1/models/load",
     json={"model_id": "phi-4-reasoning"}
 )
 print(response.json())
 
-# 获取状态
+# Get status
 response = requests.get(f"{BASE_URL}/api/v1/models/status")
 print(response.json())
 ```
 
-### Ollama 兼容示例
+### Ollama-compatible example
 
 ```python
 import requests
 
 BASE_URL = "http://localhost:3000"
 
-# 文本生成
+# Text generation
 response = requests.post(
     f"{BASE_URL}/api/generate",
     json={
@@ -184,7 +184,7 @@ response = requests.post(
 )
 print(response.json())
 
-# 聊天
+# Chat
 response = requests.post(
     f"{BASE_URL}/api/chat",
     json={
@@ -198,7 +198,7 @@ response = requests.post(
 print(response.json())
 ```
 
-### 流式响应示例
+### Streaming response example
 
 ```python
 import requests
@@ -218,80 +218,80 @@ for line in response.iter_lines():
         print(line.decode('utf-8'))
 ```
 
-## 运行测试
+## Run Tests
 
 ```bash
-# 运行所有测试
+# Run all tests
 pytest
 
-# 运行 API 测试
+# Run API tests
 pytest tests/test_api.py -v
 
-# 运行特定测试
+# Run a specific test
 pytest tests/test_api.py::TestManagementAPI::test_list_models_empty -v
 
-# 查看测试覆盖率
+# View test coverage
 pytest --cov=src/llamacontroller --cov-report=html
 ```
 
-## 常见问题
+## FAQ
 
-### 1. 服务器启动失败
+### 1. Server fails to start
 
-**问题**: `Failed to initialize managers`
+**Problem**: `Failed to initialize managers`
 
-**解决方案**:
-- 检查配置文件是否存在于 `./config/` 目录
-- 验证 YAML 文件格式正确
-- 确保 llama.cpp 可执行文件路径正确
+**Solution**:
+- Check that the configuration files exist in the `./config/` directory
+- Verify the YAML files are correctly formatted
+- Make sure the llama.cpp executable path is correct
 
-### 2. 模型加载失败
+### 2. Model fails to load
 
-**问题**: `Model not found`
+**Problem**: `Model not found`
 
-**解决方案**:
-- 检查模型 ID 是否在 `models-config.yaml` 中定义
-- 验证模型文件路径是否正确
-- 确保模型文件存在
+**Solution**:
+- Check that the model ID is defined in `models-config.yaml`
+- Verify the model file path is correct
+- Make sure the model file exists
 
-### 3. llama.cpp 连接失败
+### 3. llama.cpp connection failure
 
-**问题**: `llama.cpp error: Connection refused`
+**Problem**: `llama.cpp error: Connection refused`
 
-**解决方案**:
-- 确认 llama-server 正在运行
-- 检查端口配置（默认 8080）
-- 查看 llama-server 日志
+**Solution**:
+- Confirm llama-server is running
+- Check the port configuration (default 8080)
+- Check the llama-server logs
 
-### 4. CORS 错误
+### 4. CORS errors
 
-**问题**: 浏览器中出现 CORS 错误
+**Problem**: CORS errors appear in the browser
 
-**解决方案**:
-- 当前 CORS 配置允许所有来源
-- 如需限制，修改 `src/llamacontroller/main.py` 中的 CORS 配置
+**Solution**:
+- The current CORS configuration allows all origins
+- To restrict it, modify the CORS configuration in `src/llamacontroller/main.py`
 
-## 下一步
+## Next Steps
 
-1. **探索 API 文档**: 访问 http://localhost:3000/docs
-2. **测试模型切换**: 尝试在不同模型间切换
-3. **集成到应用**: 使用 Ollama 兼容 API 集成到现有应用
-4. **配置认证**: 准备 Phase 4 认证功能（即将推出）
+1. **Explore the API docs**: Visit http://localhost:3000/docs
+2. **Test model switching**: Try switching between different models
+3. **Integrate into your application**: Use the Ollama-compatible API to integrate with existing applications
+4. **Configure authentication**: Prepare for the Phase 4 authentication feature (coming soon)
 
-## 生产部署建议
+## Production Deployment Recommendations
 
-1. **使用反向代理** (Nginx/Caddy)
-2. **启用 HTTPS**
-3. **配置环境变量**
-4. **限制 CORS 来源**
-5. **启用认证**（Phase 4）
-6. **设置日志轮转**
-7. **配置监控和告警**
+1. **Use a reverse proxy** (Nginx/Caddy)
+2. **Enable HTTPS**
+3. **Configure environment variables**
+4. **Restrict CORS origins**
+5. **Enable authentication** (Phase 4)
+6. **Set up log rotation**
+7. **Configure monitoring and alerting**
 
-## 支持
+## Support
 
-遇到问题？查看：
-- [架构文档](../design/04-architecture.md)
-- [实施指南](../design/05-implementation-guide.md)
-- [测试最佳实践](../design/06-testing-best-practices.md)
-- [工作日志](../work_log/)
+Having problems? See:
+- [Architecture documentation](../design/04-architecture.md)
+- [Implementation guide](../design/05-implementation-guide.md)
+- [Testing best practices](../design/06-testing-best-practices.md)
+- [Work log](../work_log/)

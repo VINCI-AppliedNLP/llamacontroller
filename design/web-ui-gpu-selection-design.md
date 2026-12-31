@@ -1,19 +1,19 @@
 # Web UI GPU Selection Design
 
-## 概述
-为模型加载功能设计GPU选择界面,使用checkbox/toggle按钮组而非下拉菜单。
+## Overview
+Design a GPU selection interface for the model loading feature, using a checkbox/toggle button group instead of a dropdown menu.
 
-## UI设计方案
+## UI Design Options
 
-### 方案A: Checkbox组 (推荐)
+### Option A: Checkbox Group (Recommended)
 
-**优势**:
-- ✅ 直观显示所有可用GPU
-- ✅ 可以选择任意组合
-- ✅ 清楚显示已选择的GPU
-- ✅ 支持未来扩展到更多GPU
+**Advantages**:
+- ✅ Shows all available GPUs at a glance
+- ✅ Any combination can be selected
+- ✅ Clearly shows the selected GPUs
+- ✅ Supports future expansion to more GPUs
 
-**UI示例**:
+**UI Example**:
 ```
 ┌─────────────────────────────────────────┐
 │ Load Model                               │
@@ -28,7 +28,7 @@
 └─────────────────────────────────────────┘
 ```
 
-**HTML实现**:
+**HTML Implementation**:
 ```html
 <form hx-post="/dashboard/load-model" hx-target="#model-status">
     <div class="mb-4">
@@ -65,14 +65,14 @@
 </form>
 ```
 
-### 方案B: Toggle按钮组
+### Option B: Toggle Button Group
 
-**优势**:
-- ✅ 更现代的视觉效果
-- ✅ 清晰的选中/未选中状态
-- ✅ 触摸友好
+**Advantages**:
+- ✅ More modern look
+- ✅ Clear selected/unselected states
+- ✅ Touch-friendly
 
-**UI示例**:
+**UI Example**:
 ```
 ┌─────────────────────────────────────────┐
 │ Load Model                               │
@@ -83,13 +83,13 @@
 │  ┌────────┐  ┌────────┐                 │
 │  │ GPU 0  │  │ GPU 1  │                 │
 │  └────────┘  └────────┘                 │
-│   (未选中)     (已选中)                  │
+│ (unselected)  (selected)                 │
 │                                          │
 │           [Load Model]                   │
 └─────────────────────────────────────────┘
 ```
 
-**HTML实现** (使用Alpine.js):
+**HTML Implementation** (using Alpine.js):
 ```html
 <form hx-post="/dashboard/load-model" 
       hx-target="#model-status"
@@ -149,14 +149,14 @@
 </form>
 ```
 
-### 方案C: 快捷按钮组 (混合方案)
+### Option C: Quick Button Group (Hybrid)
 
-**优势**:
-- ✅ 常见组合一键选择
-- ✅ 也支持自定义选择
-- ✅ 最快的用户体验
+**Advantages**:
+- ✅ Common combinations selectable in one click
+- ✅ Also supports custom selection
+- ✅ Fastest user experience
 
-**UI示例**:
+**UI Example**:
 ```
 ┌─────────────────────────────────────────┐
 │ Load Model                               │
@@ -173,53 +173,53 @@
 └─────────────────────────────────────────┘
 ```
 
-## 推荐方案
+## Recommended Option
 
-**推荐: 方案B (Toggle按钮组)**
+**Recommended: Option B (Toggle Button Group)**
 
-**理由**:
-1. **视觉直观**: 按钮状态一目了然
-2. **交互友好**: 点击切换,无需理解checkbox语义
-3. **现代化**: 符合现代Web应用趋势
-4. **触摸友好**: 适合触摸屏设备
-5. **扩展性好**: 可以轻松添加更多GPU按钮
+**Reasons**:
+1. **Visually intuitive**: Button state is clear at a glance
+2. **Friendly interaction**: Click to toggle, no need to understand checkbox semantics
+3. **Modern**: Matches modern web application trends
+4. **Touch-friendly**: Suitable for touchscreen devices
+5. **Extensible**: More GPU buttons can be added easily
 
-## 后端处理
+## Backend Handling
 
-服务器端需要处理checkbox组或逗号分隔的值:
+The server side needs to handle a checkbox group or comma-separated values:
 
 ```python
 @router.post("/dashboard/load-model")
 async def load_model(
     request: Request,
     model_id: str = Form(...),
-    gpu_id: str = Form(...),  # "0", "1", 或 "0,1"
+    gpu_id: str = Form(...),  # "0", "1", or "0,1"
     current_user: User = Depends(get_current_user)
 ):
-    # gpu_id已经是正确的格式 "0", "1", "0,1"等
+    # gpu_id is already in the correct format: "0", "1", "0,1", etc.
     await lifecycle_manager.load_model(model_id, gpu_id)
     # ...
 ```
 
-对于checkbox组(方案A),需要JavaScript处理:
+For the checkbox group (Option A), JavaScript handling is required:
 ```javascript
-// 将多个checkbox值合并为逗号分隔字符串
+// Merge multiple checkbox values into a comma-separated string
 document.querySelector('form').addEventListener('submit', function(e) {
     const checkboxes = document.querySelectorAll('input[name="gpu"]:checked');
     const gpuIds = Array.from(checkboxes).map(cb => cb.value).sort().join(',');
     
-    // 创建隐藏字段
+    // Create hidden field
     const hiddenField = document.createElement('input');
     hiddenField.type = 'hidden';
     hiddenField.name = 'gpu_id';
-    hiddenField.value = gpuIds || '0'; // 默认GPU 0
+    hiddenField.value = gpuIds || '0'; // Default to GPU 0
     this.appendChild(hiddenField);
 });
 ```
 
-## 状态显示
+## Status Display
 
-当前已加载模型的GPU状态显示:
+GPU status display for the currently loaded model:
 
 ```html
 <div class="grid grid-cols-2 gap-4">
@@ -253,9 +253,9 @@ document.querySelector('form').addEventListener('submit', function(e) {
 </div>
 ```
 
-## 验证
+## Validation
 
-客户端验证(使用Alpine.js):
+Client-side validation (using Alpine.js):
 ```html
 <button type="submit" 
         :disabled="selectedGpus.length === 0"
@@ -266,10 +266,10 @@ document.querySelector('form').addEventListener('submit', function(e) {
 </button>
 ```
 
-## 移动端适配
+## Mobile Adaptation
 
 ```css
-/* 移动端:垂直堆叠按钮 */
+/* Mobile: stack buttons vertically */
 @media (max-width: 640px) {
     .gpu-toggle-group {
         flex-direction: column;
@@ -281,7 +281,7 @@ document.querySelector('form').addEventListener('submit', function(e) {
 }
 ```
 
-## 无障碍性
+## Accessibility
 
 ```html
 <div role="group" aria-labelledby="gpu-selection-label">
@@ -299,7 +299,7 @@ document.querySelector('form').addEventListener('submit', function(e) {
 
 ---
 
-**建议**: 使用方案B (Toggle按钮组) + Alpine.js实现
-- 最佳用户体验
-- 代码简洁
-- 易于扩展
+**Recommendation**: Use Option B (Toggle Button Group) + Alpine.js implementation
+- Best user experience
+- Concise code
+- Easy to extend

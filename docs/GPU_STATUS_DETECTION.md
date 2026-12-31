@@ -1,46 +1,46 @@
-# GPU 状态检测功能文档
+# GPU Status Detection Documentation
 
-## 概述
+## Overview
 
-GPU 状态检测功能允许 LlamaController 实时监控 NVIDIA GPU 的使用状态,帮助用户了解哪些 GPU 可用于加载模型,哪些正被其他进程占用。
+The GPU status detection feature lets LlamaController monitor the usage state of NVIDIA GPUs in real time, helping users see which GPUs are available for loading models and which are occupied by other processes.
 
-## 功能特性
+## Features
 
-### 1. GPU 状态分类
+### 1. GPU State Classification
 
-系统将每个 GPU 分为三种状态:
+The system classifies each GPU into one of three states:
 
-- **IDLE (空闲)**: GPU 内存使用低于阈值(默认 30MB),可以安全地用于加载新模型
-- **MODEL_LOADED (已加载模型)**: GPU 被控制器加载的模型占用,内存使用超过阈值
-- **OCCUPIED_BY_OTHERS (被其他程序占用)**: GPU 被其他程序占用,内存使用超过阈值
+- **IDLE**: GPU memory usage is below the threshold (default 30MB); safe to use for loading a new model
+- **MODEL_LOADED**: The GPU is used by a model loaded by the controller; memory usage exceeds the threshold
+- **OCCUPIED_BY_OTHERS**: The GPU is used by other programs; memory usage exceeds the threshold
 
-### 2. 状态判断逻辑
+### 2. State Determination Logic
 
 ```
-如果 GPU 内存使用 > 阈值:
-    如果控制器有该 GPU 的模型映射:
-        状态 = MODEL_LOADED
-    否则:
-        状态 = OCCUPIED_BY_OTHERS
-否则:
-    状态 = IDLE
+If GPU memory usage > threshold:
+    If the controller has a model mapping for this GPU:
+        state = MODEL_LOADED
+    Otherwise:
+        state = OCCUPIED_BY_OTHERS
+Otherwise:
+    state = IDLE
 ```
 
-### 3. 配置选项
+### 3. Configuration Options
 
-在 `config/llamacpp-config.yaml` 中配置:
+Configure in `config/llamacpp-config.yaml`:
 
 ```yaml
 gpu_detection:
-  enabled: true                    # 启用 GPU 检测
-  memory_threshold_mb: 30          # 内存阈值(MB)
-  mock_mode: false                 # 测试模式
-  mock_data_path: "data/gpu.txt"   # 测试数据路径
+  enabled: true                    # Enable GPU detection
+  memory_threshold_mb: 30          # Memory threshold (MB)
+  mock_mode: false                 # Test mode
+  mock_data_path: "data/gpu.txt"   # Test data path
 ```
 
-### 4. Mock 模式
+### 4. Mock Mode
 
-用于在没有 NVIDIA GPU 或 nvidia-smi 的环境中测试功能:
+Used to test the feature in environments without an NVIDIA GPU or nvidia-smi:
 
 ```yaml
 gpu_detection:
@@ -49,64 +49,64 @@ gpu_detection:
   mock_data_path: "data/gpu.txt"
 ```
 
-## 架构设计
+## Architecture
 
-### 核心模块
+### Core Modules
 
 #### 1. GpuDetector (`src/llamacontroller/core/gpu_detector.py`)
 
-核心检测模块,负责:
-- 执行 nvidia-smi 命令获取 GPU 信息
-- 解析 GPU 内存使用和进程信息
-- 维护 GPU 到模型的映射关系
-- 根据内存阈值判断 GPU 状态
+The core detection module, responsible for:
+- Running the nvidia-smi command to get GPU information
+- Parsing GPU memory usage and process information
+- Maintaining the GPU-to-model mapping
+- Determining GPU state from the memory threshold
 
-关键方法:
+Key methods:
 ```python
-# 检测所有 GPU 状态
+# Detect the state of all GPUs
 detect_gpus() -> List[GpuStatus]
 
-# 设置模型映射
+# Set a model mapping
 set_model_mapping(gpu_id, model_name)
 
-# 清除模型映射
+# Clear a model mapping
 clear_model_mapping(gpu_id)
 
-# 获取 GPU 数量
+# Get the GPU count
 get_gpu_count() -> int
 ```
 
-#### 2. 数据模型 (`src/llamacontroller/models/gpu.py`)
+#### 2. Data Models (`src/llamacontroller/models/gpu.py`)
 
-定义 API 响应模型:
-- `GpuState`: GPU 状态枚举
-- `GpuStatusResponse`: 单个 GPU 状态
-- `AllGpuStatusResponse`: 所有 GPU 状态
-- `GpuProcessInfoResponse`: GPU 进程信息
-- `GpuDetectionConfigResponse`: 检测配置信息
+Defines the API response models:
+- `GpuState`: GPU state enum
+- `GpuStatusResponse`: Status of a single GPU
+- `AllGpuStatusResponse`: Status of all GPUs
+- `GpuProcessInfoResponse`: GPU process information
+- `GpuDetectionConfigResponse`: Detection configuration information
 
-#### 3. 生命周期管理器集成 (`src/llamacontroller/core/lifecycle.py`)
+#### 3. Lifecycle Manager Integration (`src/llamacontroller/core/lifecycle.py`)
 
-添加方法:
+Added methods:
 ```python
-# 检测 GPU 硬件状态
+# Detect GPU hardware state
 detect_gpu_hardware() -> List[GpuStatus]
 
-# 获取 GPU 检测配置
+# Get the GPU detection configuration
 get_gpu_detection_config() -> GpuDetectionConfigResponse
 ```
 
-## API 端点
+## API Endpoints
 
-### 1. 获取 GPU 状态
+### 1. Get GPU Status
 
 ```
 GET /gpu/status
 ```
 
-返回所有 GPU 的当前状态信息。
+Returns the current status of all GPUs.
 
-**响应示例:**
+**Example response:**
 ```json
 {
   "gpus": [
@@ -132,30 +132,30 @@ GET /gpu/status
 }
 ```
 
-### 2. 获取 GPU 数量
+### 2. Get GPU Count
 
 ```
 GET /gpu/count
 ```
 
-返回可用 GPU 数量。
+Returns the number of available GPUs.
 
-**响应示例:**
+**Example response:**
 ```json
 {
   "count": 2
 }
 ```
 
-### 3. 获取检测配置
+### 3. Get Detection Configuration
 
 ```
 GET /gpu/config
 ```
 
-返回 GPU 检测配置信息。
+Returns the GPU detection configuration.
 
-**响应示例:**
+**Example response:**
 ```json
 {
   "enabled": true,
@@ -166,20 +166,20 @@ GET /gpu/config
 }
 ```
 
-## 使用示例
+## Usage Examples
 
-### Python 脚本调用
+### Calling from a Python Script
 
 ```python
 from llamacontroller.core.gpu_detector import GpuDetector
 
-# 初始化检测器
+# Initialize the detector
 detector = GpuDetector(
     memory_threshold_mb=30,
     mock_mode=False
 )
 
-# 检测 GPU 状态
+# Detect GPU status
 gpu_statuses = detector.detect_gpus()
 
 for status in gpu_statuses:
@@ -189,51 +189,51 @@ for status in gpu_statuses:
         print(f"  Model: {status.model_name}")
 ```
 
-### API 调用
+### Calling the API
 
 ```bash
-# 登录获取会话
+# Log in to get a session
 curl -X POST http://localhost:3000/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{"username": "admin", "password": "admin"}' \
   -c cookies.txt
 
-# 获取 GPU 状态
+# Get GPU status
 curl -X GET http://localhost:3000/gpu/status \
   -b cookies.txt
 ```
 
-## 测试
+## Testing
 
-### 1. 单元测试
+### 1. Unit Tests
 
-运行 GPU 检测器测试:
+Run the GPU detector test:
 ```bash
 python scripts/test_gpu_detection.py
 ```
 
-### 2. API 测试
+### 2. API Tests
 
-运行 GPU API 端点测试:
+Run the GPU API endpoint test:
 ```bash
 python scripts/test_gpu_api.py
 ```
 
-**注意:** API 测试需要服务器正在运行。
+**Note:** The API test requires the server to be running.
 
-## 故障排除
+## Troubleshooting
 
-### nvidia-smi 未找到
+### nvidia-smi Not Found
 
-如果系统提示找不到 nvidia-smi:
+If the system reports that nvidia-smi cannot be found:
 
-1. 检查 NVIDIA 驱动是否已安装
-2. 确认 nvidia-smi 在系统 PATH 中
-3. 或启用 mock 模式进行测试
+1. Check that the NVIDIA driver is installed
+2. Confirm that nvidia-smi is in the system PATH
+3. Or enable mock mode for testing
 
-### GPU 检测失败
+### GPU Detection Fails
 
-系统会自动回退到 CPU 模式:
+The system automatically falls back to CPU mode:
 ```json
 {
   "gpus": [
@@ -249,58 +249,58 @@ python scripts/test_gpu_api.py
 }
 ```
 
-### Mock 数据格式
+### Mock Data Format
 
-`data/gpu.txt` 应包含 nvidia-smi 的完整输出。可以通过以下命令获取:
+`data/gpu.txt` should contain the complete output of nvidia-smi. You can get it with the following command:
 
 ```bash
 nvidia-smi > data/gpu.txt
 ```
 
-## 集成要点
+## Integration Notes
 
-### 模型加载时更新映射
+### Update the Mapping When a Model Loads
 
-当通过控制器加载模型时,应调用:
+When a model is loaded through the controller, call:
 ```python
 lifecycle.gpu_detector.set_model_mapping(gpu_id, model_name)
 ```
 
-### 模型卸载时清除映射
+### Clear the Mapping When a Model Unloads
 
-当卸载模型时,应调用:
+When a model is unloaded, call:
 ```python
 lifecycle.gpu_detector.clear_model_mapping(gpu_id)
 ```
 
-### Web UI 集成
+### Web UI Integration
 
-Web UI 可以定期轮询 `/gpu/status` 端点更新 GPU 状态显示,建议轮询间隔 2-5 秒。
+The Web UI can poll the `/gpu/status` endpoint periodically to update the GPU status display; a polling interval of 2-5 seconds is recommended.
 
-## 性能考虑
+## Performance Considerations
 
-- nvidia-smi 执行时间通常 < 100ms
-- 建议限制 API 调用频率,避免过于频繁的检测
-- Mock 模式下性能更好,适合开发和测试环境
+- nvidia-smi typically runs in < 100ms
+- Limit the API call frequency to avoid overly frequent detection
+- Mock mode performs better and suits development and test environments
 
-## 未来增强
+## Future Enhancements
 
-1. **实时更新**: 使用 WebSocket 推送 GPU 状态变化
-2. **历史记录**: 记录 GPU 使用历史,用于分析和优化
-3. **告警功能**: GPU 温度过高或内存不足时发出告警
-4. **多卡调度**: 智能选择最适合的 GPU 加载模型
-5. **AMD GPU 支持**: 扩展支持 AMD GPU (rocm-smi)
+1. **Real-time updates**: Push GPU state changes over WebSocket
+2. **History**: Record GPU usage history for analysis and optimization
+3. **Alerts**: Raise alerts when GPU temperature is too high or memory is low
+4. **Multi-GPU scheduling**: Intelligently pick the best GPU for loading a model
+5. **AMD GPU support**: Extend support to AMD GPUs (rocm-smi)
 
-## 相关文档
+## Related Documents
 
-- [设计文档](../design/07-gpu-status-detection.md)
-- [多 GPU 支持](./user-manual-05-multi-gpu.md)
-- [API 文档](./user-manual-04-api.md)
+- [Design Document](../design/07-gpu-status-detection.md)
+- [Multi-GPU Support](./user-manual-05-multi-gpu.md)
+- [API Documentation](./user-manual-04-api.md)
 
-## 版本历史
+## Version History
 
-- **v0.1.0** (2024-11): 初始实现
-  - NVIDIA GPU 状态检测
-  - Mock 模式支持
-  - REST API 端点
-  - 基本的状态判断逻辑
+- **v0.1.0** (2024-11): Initial implementation
+  - NVIDIA GPU status detection
+  - Mock mode support
+  - REST API endpoints
+  - Basic state determination logic

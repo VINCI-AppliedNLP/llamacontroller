@@ -1,171 +1,171 @@
-# 认证系统测试报告
+# Authentication System Test Report
 
-## 测试日期
+## Test Date
 2025-11-12
 
-## 测试概述
+## Test Overview
 
-本次测试验证了 LlamaController 的完整认证系统，包括：
-- 用户认证（登录/登出）
-- 会话管理
-- API 令牌管理
-- 用户管理（管理员功能）
-- 密码修改
+This test validated the complete LlamaController authentication system, including:
+- User authentication (login/logout)
+- Session management
+- API token management
+- User management (administrator features)
+- Password change
 
-## 测试结果
+## Test Results
 
-### ✅ 通过的测试
+### ✅ Passed Tests
 
-1. **用户登录** - POST /api/v1/auth/login
-   - 使用默认管理员账户成功登录
-   - 返回用户信息和会话 ID
-   - 会话有效期设置正确
+1. **User login** - POST /api/v1/auth/login
+   - Logged in successfully with the default administrator account
+   - Returned user information and session ID
+   - Session validity period was set correctly
 
-2. **获取当前用户信息** - GET /api/v1/auth/me
-   - 使用会话 Cookie 成功获取用户信息
-   - 返回完整的用户和会话详情
+2. **Get current user info** - GET /api/v1/auth/me
+   - Retrieved user info successfully using the session cookie
+   - Returned complete user and session details
 
-3. **创建 API 令牌** - POST /api/v1/tokens
-   - 成功创建带过期时间的令牌
-   - 令牌格式正确（llc_ 前缀）
-   - 返回的令牌只在创建时显示一次
+3. **Create API token** - POST /api/v1/tokens
+   - Successfully created a token with an expiration time
+   - Token format is correct (llc_ prefix)
+   - The returned token is shown only once, at creation
 
-4. **列出 API 令牌** - GET /api/v1/tokens
-   - 成功列出当前用户的所有令牌
-   - 令牌详情中不包含原始令牌值（安全）
+4. **List API tokens** - GET /api/v1/tokens
+   - Successfully listed all tokens of the current user
+   - Token details do not include the raw token value (security)
 
-5. **禁用 API 令牌** - PATCH /api/v1/tokens/{id}
-   - 成功更新令牌状态
-   - 更新最后使用时间
+5. **Disable API token** - PATCH /api/v1/tokens/{id}
+   - Successfully updated the token status
+   - Updated the last-used time
 
-6. **修改密码** - POST /api/v1/auth/change-password
-   - 旧密码验证成功
-   - 新密码设置成功
-   - 审计日志记录正确
+6. **Change password** - POST /api/v1/auth/change-password
+   - Old password verified successfully
+   - New password set successfully
+   - Audit log recorded correctly
 
-7. **列出所有用户** - GET /api/v1/users (管理员)
-   - 成功列出所有用户
-   - 返回用户总数
+7. **List all users** - GET /api/v1/users (administrator)
+   - Successfully listed all users
+   - Returned the total user count
 
-8. **删除 API 令牌** - DELETE /api/v1/tokens/{id}
-   - 成功删除令牌
-   - 审计日志记录正确
+8. **Delete API token** - DELETE /api/v1/tokens/{id}
+   - Successfully deleted the token
+   - Audit log recorded correctly
 
-9. **用户登出** - POST /api/v1/auth/logout
-   - 成功删除会话
-   - 审计日志记录正确
+9. **User logout** - POST /api/v1/auth/logout
+   - Successfully deleted the session
+   - Audit log recorded correctly
 
-10. **登出后访问控制** - GET /api/v1/auth/me (登出后)
-    - 正确拒绝未认证请求
-    - 返回 401 状态码
+10. **Access control after logout** - GET /api/v1/auth/me (after logout)
+    - Correctly rejected the unauthenticated request
+    - Returned a 401 status code
 
-### ⚠️ 需要注意的问题
+### ⚠️ Issues to Note
 
-1. **API 令牌认证**
-   - 问题：使用 Bearer token 访问 /api/v1/auth/me 失败
-   - 原因：该端点使用 `get_current_session` 依赖，需要会话而不是 API token
-   - 建议：为 API token 用户提供专门的端点，或修改依赖以同时支持两种认证方式
+1. **API token authentication**
+   - Issue: Accessing /api/v1/auth/me with a Bearer token failed
+   - Cause: This endpoint uses the `get_current_session` dependency, which requires a session rather than an API token
+   - Recommendation: Provide dedicated endpoints for API token users, or change the dependency to support both authentication methods
 
-2. **创建用户重复检测**
-   - 问题：测试用户已存在时返回 400 错误
-   - 状态：这是预期行为，系统正确验证了用户名唯一性
+2. **Duplicate detection when creating users**
+   - Issue: A 400 error was returned when the test user already existed
+   - Status: This is expected behavior; the system correctly enforces username uniqueness
 
-## 功能验证
+## Functionality Verification
 
-### 认证机制
-- ✅ 基于会话的认证（Cookie）
-- ✅ 基于令牌的认证（Bearer Token）
-- ✅ 会话过期管理
-- ✅ 令牌过期管理
+### Authentication Mechanisms
+- ✅ Session-based authentication (Cookie)
+- ✅ Token-based authentication (Bearer Token)
+- ✅ Session expiration management
+- ✅ Token expiration management
 
-### 安全特性
-- ✅ 密码哈希存储
-- ✅ 失败登录计数
-- ✅ 账户锁定机制
-- ✅ 审计日志记录
-- ✅ 令牌安全存储（仅保存哈希）
+### Security Features
+- ✅ Password hash storage
+- ✅ Failed login counting
+- ✅ Account lockout mechanism
+- ✅ Audit logging
+- ✅ Secure token storage (only the hash is stored)
 
-### 权限控制
-- ✅ 管理员权限验证
-- ✅ 用户只能管理自己的令牌
-- ✅ 防止管理员删除/禁用自己
+### Access Control
+- ✅ Administrator permission verification
+- ✅ Users can only manage their own tokens
+- ✅ Administrators are prevented from deleting/disabling themselves
 
-### 数据验证
-- ✅ 密码强度验证（最少 8 字符）
-- ✅ 用户名唯一性验证
-- ✅ 令牌过期时间验证（1-365 天）
+### Data Validation
+- ✅ Password strength validation (minimum 8 characters)
+- ✅ Username uniqueness validation
+- ✅ Token expiration validation (1-365 days)
 
-## API 端点总结
+## API Endpoint Summary
 
-### 认证端点 (/api/v1/auth)
-- POST /login - 用户登录
-- POST /logout - 用户登出
-- GET /me - 获取当前用户信息
-- POST /change-password - 修改密码
+### Authentication Endpoints (/api/v1/auth)
+- POST /login - User login
+- POST /logout - User logout
+- GET /me - Get current user info
+- POST /change-password - Change password
 
-### 令牌管理 (/api/v1/tokens)
-- GET / - 列出当前用户的令牌
-- POST / - 创建新令牌
-- PATCH /{id} - 更新令牌状态
-- DELETE /{id} - 删除令牌
+### Token Management (/api/v1/tokens)
+- GET / - List the current user's tokens
+- POST / - Create a new token
+- PATCH /{id} - Update token status
+- DELETE /{id} - Delete a token
 
-### 用户管理 (/api/v1/users) - 仅管理员
-- GET / - 列出所有用户
-- POST / - 创建新用户
-- GET /{id} - 获取用户详情
-- PATCH /{id} - 更新用户信息
-- DELETE /{id} - 删除用户
+### User Management (/api/v1/users) - Administrators only
+- GET / - List all users
+- POST / - Create a new user
+- GET /{id} - Get user details
+- PATCH /{id} - Update user info
+- DELETE /{id} - Delete a user
 
-## 建议改进
+## Suggested Improvements
 
-1. **API Token 使用优化**
-   - 为 API token 用户提供更多端点支持
-   - 考虑在所有需要认证的端点同时支持会话和令牌
+1. **API token usage improvements**
+   - Support more endpoints for API token users
+   - Consider supporting both sessions and tokens on all endpoints that require authentication
 
-2. **会话管理**
-   - 添加 "记住我" 功能（延长会话时间）
-   - 支持查看和管理活动会话
+2. **Session management**
+   - Add a "remember me" feature (extended session duration)
+   - Support viewing and managing active sessions
 
-3. **密码策略**
-   - 添加密码复杂度要求（大小写、数字、特殊字符）
-   - 密码历史记录（防止重复使用）
-   - 强制定期修改密码
+3. **Password policy**
+   - Add password complexity requirements (upper/lower case, digits, special characters)
+   - Password history (prevent reuse)
+   - Enforce periodic password changes
 
-4. **审计日志**
-   - 添加审计日志查询 API
-   - 支持导出审计日志
+4. **Audit logging**
+   - Add an audit log query API
+   - Support exporting audit logs
 
-## 结论
+## Conclusion
 
-认证系统的核心功能已经成功实现并通过测试：
-- ✅ 用户认证和会话管理
-- ✅ API 令牌管理
-- ✅ 用户管理（管理员功能）
-- ✅ 安全机制（密码哈希、审计日志等）
-- ✅ 权限控制
+The core functionality of the authentication system has been implemented and passed testing:
+- ✅ User authentication and session management
+- ✅ API token management
+- ✅ User management (administrator features)
+- ✅ Security mechanisms (password hashing, audit logging, etc.)
+- ✅ Access control
 
-系统已准备好用于生产环境，但建议在部署前：
-1. 修改默认管理员密码
-2. 配置合适的会话超时时间
-3. 启用 HTTPS
-4. 定期审查审计日志
+The system is ready for production use, but before deployment it is recommended to:
+1. Change the default administrator password
+2. Configure an appropriate session timeout
+3. Enable HTTPS
+4. Review audit logs regularly
 
-## 测试命令
+## Test Commands
 
 ```bash
-# 初始化数据库
+# Initialize the database
 python scripts/init_db.py
 
-# 启动服务器
+# Start the server
 python run.py
 
-# 运行测试
+# Run the tests
 python scripts/test_auth_endpoints.py
 ```
 
-## 下一步
+## Next Steps
 
-Phase 4（认证系统）已完成。可以继续进行：
-- Phase 5: Web UI 开发
-- Phase 6: 文档完善
-- Phase 7: 生产部署准备
+Phase 4 (authentication system) is complete. You can proceed with:
+- Phase 5: Web UI development
+- Phase 6: Documentation improvements
+- Phase 7: Production deployment preparation

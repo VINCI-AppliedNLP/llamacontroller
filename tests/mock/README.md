@@ -1,133 +1,135 @@
 # Mock nvidia-smi for Testing
 
-这个目录包含用于测试 GPU 检测功能的模拟 nvidia-smi 脚本和测试数据。
+This directory contains a mock nvidia-smi script and test data for testing GPU detection.
 
-## 文件说明
+## File Descriptions
 
 ### nvidia-smi.bat
-模拟的 nvidia-smi 命令脚本，用于在没有真实 NVIDIA GPU 的机器上测试。
+A mock nvidia-smi command script for testing on machines without a real NVIDIA GPU.
 
 ### gpu_output.txt
-默认的 nvidia-smi 输出数据（四个 48GB GPU，即 49152 MiB；GPU 1、3 有少量显存占用）。
+Default nvidia-smi output data (four 48GB GPUs, i.e. 49152 MiB; GPUs 1 and 3 have a small amount of memory in use).
 
-### mock_nvidia_smi.py（有状态模式，仅 Windows）
-设置 `MOCK_GPU_STATE_DIR` 后，`nvidia-smi.bat` 会在基础输出上叠加正在运行的模拟
-llama-server 占用的显存，并在进程表中列出它们，便于观察 WebUI 的反应。
+### mock_nvidia_smi.py (stateful mode, Windows only)
+When `MOCK_GPU_STATE_DIR` is set, `nvidia-smi.bat` overlays the memory used by running mock
+llama-server instances on top of the base output and lists them in the process table, so you can
+observe how the WebUI reacts.
 
 ```powershell
-$env:MOCK_GPU_STATE_DIR = "$env:TEMP\mock_gpu"   # 启动应用前设置
-$env:MOCK_LLAMA_MEMORY_MB = "22528"              # 每个模型占用的显存 (MiB，默认 22528 = 22GB)
+$env:MOCK_GPU_STATE_DIR = "$env:TEMP\mock_gpu"   # Set before starting the app
+$env:MOCK_LLAMA_MEMORY_MB = "22528"              # Memory used per model (MiB, default 22528 = 22GB)
 ```
 
-单个模型可在 `cli_params` 中设置 `mock-memory-mb: 30000`（仅限模拟服务器，真实的
-llama-server 不支持该参数）。多 GPU 加载时显存平均分配。进程退出（包括被强制结束）后
-显存自动释放。未设置 `MOCK_GPU_STATE_DIR` 时行为不变。
+An individual model can set `mock-memory-mb: 30000` in `cli_params` (mock server only; the real
+llama-server does not support this parameter). When a model is loaded on multiple GPUs, memory is
+split evenly. Memory is released automatically after the process exits (including when it is
+force-killed). Behavior is unchanged when `MOCK_GPU_STATE_DIR` is not set.
 
 ### scenarios/
-包含不同测试场景的数据文件：
+Data files for different test scenarios:
 
-- **all_idle.txt** - 所有 GPU 都空闲（内存使用 < 30MB）
-- **all_occupied.txt** - 所有 GPU 都被占用，包含进程信息
-- **mixed_status.txt** - 混合状态：GPU 0 空闲，GPU 1 被占用
-- **single_gpu.txt** - 单 GPU 场景，显示多个进程占用
+- **all_idle.txt** - All GPUs idle (memory usage < 30MB)
+- **all_occupied.txt** - All GPUs occupied, with process information
+- **mixed_status.txt** - Mixed state: GPU 0 idle, GPU 1 occupied
+- **single_gpu.txt** - Single-GPU scenario, showing multiple processes using it
 
-## 使用方法
+## Usage
 
-### 方法 1: 临时添加到 PATH（推荐用于测试）
+### Method 1: Temporarily add to PATH (recommended for testing)
 
-在 Windows 命令提示符或 PowerShell 中：
+In a Windows Command Prompt or PowerShell:
 
 ```cmd
-# 将 mock 目录添加到 PATH 前面（当前会话有效）
+# Prepend the mock directory to PATH (effective for the current session)
 set PATH=C:\Users\VHASLCShiJ\Projects\VSCodeProjects\llamacontroller\tests\mock;%PATH%
 
-# 验证 mock nvidia-smi 是否生效
+# Verify that the mock nvidia-smi is in effect
 nvidia-smi
 
-# 运行测试
+# Run the test
 python scripts/test_gpu_detection.py
 ```
 
 PowerShell:
 ```powershell
-# 将 mock 目录添加到 PATH 前面
+# Prepend the mock directory to PATH
 $env:PATH = "C:\Users\VHASLCShiJ\Projects\VSCodeProjects\llamacontroller\tests\mock;$env:PATH"
 
-# 验证
+# Verify
 nvidia-smi
 
-# 运行测试
+# Run the test
 python scripts/test_gpu_detection.py
 ```
 
-### 方法 2: 使用环境变量切换测试场景
+### Method 2: Switch test scenarios with an environment variable
 
 ```cmd
-# 使用特定的测试场景
+# Use a specific test scenario
 set NVIDIA_SMI_MOCK_FILE=C:\Users\VHASLCShiJ\Projects\VSCodeProjects\llamacontroller\tests\mock\scenarios\all_idle.txt
 nvidia-smi
 
-# 切换到另一个场景
+# Switch to another scenario
 set NVIDIA_SMI_MOCK_FILE=C:\Users\VHASLCShiJ\Projects\VSCodeProjects\llamacontroller\tests\mock\scenarios\all_occupied.txt
 nvidia-smi
 ```
 
-### 方法 3: 在代码中使用 mock 模式
+### Method 3: Use mock mode in code
 
-GpuDetector 类本身支持 mock 模式：
+The GpuDetector class itself supports mock mode:
 
 ```python
 from llamacontroller.core.gpu_detector import GpuDetector
 
-# 方式 1: 使用 mock 模式，指定数据文件
+# Option 1: Use mock mode with a specified data file
 detector = GpuDetector(
     memory_threshold_mb=30,
     mock_mode=True,
     mock_data_path="tests/mock/scenarios/all_idle.txt"
 )
 
-# 方式 2: 使用真实的 nvidia-smi（但会调用我们的 mock 脚本）
-# 前提是已将 tests/mock 添加到 PATH
+# Option 2: Use the real nvidia-smi (which will invoke our mock script)
+# Requires tests/mock to have been added to PATH
 detector = GpuDetector(memory_threshold_mb=30)
 
-# 检测 GPU
+# Detect GPUs
 statuses = detector.detect_gpus()
 for status in statuses:
     print(f"GPU {status.index}: {status.state.value}")
 ```
 
-## 测试场景说明
+## Test Scenario Descriptions
 
 ### 1. all_idle.txt
 ```
-GPU 0: 1MiB used (空闲)
-GPU 1: 2MiB used (空闲)
+GPU 0: 1MiB used (idle)
+GPU 1: 2MiB used (idle)
 ```
-预期结果：两个 GPU 都应该显示为 IDLE，都可以被选择。
+Expected result: both GPUs should show as IDLE and both can be selected.
 
 ### 2. all_occupied.txt
 ```
 GPU 0: 8192MiB used (python.exe, PID 12345)
 GPU 1: 12288MiB used (llama-server.exe, PID 23456)
 ```
-预期结果：两个 GPU 都应该显示为 OCCUPIED_BY_OTHERS，不可选择，显示进程信息。
+Expected result: both GPUs should show as OCCUPIED_BY_OTHERS, cannot be selected, and show process information.
 
 ### 3. mixed_status.txt
 ```
-GPU 0: 1MiB used (空闲)
-GPU 1: 363MiB used (被占用，无进程信息)
+GPU 0: 1MiB used (idle)
+GPU 1: 363MiB used (occupied, no process information)
 ```
-预期结果：GPU 0 空闲可选，GPU 1 被占用不可选。
+Expected result: GPU 0 is idle and selectable; GPU 1 is occupied and not selectable.
 
 ### 4. single_gpu.txt
 ```
 GPU 0: 1024MiB used (dwm.exe + chrome.exe)
 ```
-预期结果：单个 GPU 被占用，显示多个进程信息。
+Expected result: the single GPU is occupied, with multiple processes shown.
 
-## 快速测试脚本示例
+## Quick Test Script Example
 
-创建一个测试脚本来验证所有场景：
+Create a test script to verify all scenarios:
 
 ```python
 # test_all_scenarios.py
@@ -170,27 +172,27 @@ for scenario in scenarios:
                 print(f"    - PID {proc.pid}: {proc.process_name} ({proc.used_memory} MiB)")
 ```
 
-运行测试：
+Run the test:
 ```bash
 python test_all_scenarios.py
 ```
 
-## 注意事项
+## Notes
 
-1. **PATH 优先级**：确保 mock 目录在系统 nvidia-smi 之前，否则会调用真实的 nvidia-smi
-2. **临时性**：使用 `set PATH=...` 只在当前命令窗口有效，关闭窗口后失效
-3. **测试完成后**：记得移除 mock 目录从 PATH，或关闭测试用的命令窗口
-4. **验证**：使用 `where nvidia-smi`（CMD）或 `Get-Command nvidia-smi`（PowerShell）查看实际调用的是哪个版本
+1. **PATH precedence**: Make sure the mock directory comes before the system nvidia-smi, otherwise the real nvidia-smi will be called
+2. **Temporary**: `set PATH=...` only takes effect in the current command window and is lost when the window is closed
+3. **After testing**: Remember to remove the mock directory from PATH, or close the command window used for testing
+4. **Verification**: Use `where nvidia-smi` (CMD) or `Get-Command nvidia-smi` (PowerShell) to see which version is actually being called
 
-## 恢复真实 nvidia-smi
+## Restoring the Real nvidia-smi
 
-如果需要恢复使用真实的 nvidia-smi：
+To go back to using the real nvidia-smi:
 
 ```cmd
-# 关闭当前命令窗口，或者
-# 重新打开一个新的命令窗口（没有设置临时 PATH）
+# Close the current command window, or
+# open a new command window (without the temporary PATH set)
 
-# 或者显式重置 PATH（复杂，不推荐）
+# Or explicitly reset PATH (complicated, not recommended)
 ```
 
-最简单的方法是关闭测试窗口，打开新窗口即可恢复正常。
+The simplest way is to close the test window and open a new one to return to normal.

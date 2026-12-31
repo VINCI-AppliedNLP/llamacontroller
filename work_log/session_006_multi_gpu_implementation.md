@@ -1,47 +1,47 @@
-# LlamaController 实施日志 - Session 006: 多GPU支持实现
+# LlamaController Implementation Log - Session 006: Multi-GPU Support Implementation
 
-## 日期
+## Date
 2025-11-12
 
-## 目标
-实现2 GPU支持增强功能，允许用户选择在GPU 0、GPU 1或两个GPU上加载模型
+## Goal
+Implement the 2-GPU support enhancement, allowing users to choose to load a model on GPU 0, GPU 1, or both GPUs
 
-## 已完成工作
+## Completed Work
 
-### 1. 配置模型更新 ✅
+### 1. Configuration Model Updates ✅
 
-#### 文件: `src/llamacontroller/models/config.py`
+#### File: `src/llamacontroller/models/config.py`
 
-**新增类**:
-- `GpuPortsConfig`: GPU端口映射配置
-  - `gpu0`: 8081 (GPU 0的端口)
-  - `gpu1`: 8088 (GPU 1的端口)
-  - `both`: 8081 (使用两个GPU时的端口)
+**New classes**:
+- `GpuPortsConfig`: GPU port mapping configuration
+  - `gpu0`: 8081 (port for GPU 0)
+  - `gpu1`: 8088 (port for GPU 1)
+  - `both`: 8081 (port when using both GPUs)
 
-- `GpuConfig`: 模型的GPU配置
-  - `mode`: "single" 或 "both"
-  - `gpu_id`: 当mode为"single"时使用的GPU ID (0或1)
+- `GpuConfig`: GPU configuration for a model
+  - `mode`: "single" or "both"
+  - `gpu_id`: GPU ID to use when mode is "single" (0 or 1)
 
-**更新的类**:
+**Updated classes**:
 - `LlamaCppConfig`: 
-  - 添加了 `gpu_ports: GpuPortsConfig` 字段
-  - `default_port` 现在标记为已弃用
+  - Added the `gpu_ports: GpuPortsConfig` field
+  - `default_port` is now marked as deprecated
 
 - `ModelParameters`:
-  - `get_cli_arguments()` 方法现在接受 `gpu_id` 参数
-  - 自动添加 `--tensor-split` 参数:
+  - The `get_cli_arguments()` method now accepts a `gpu_id` parameter
+  - Automatically adds the `--tensor-split` argument:
     - GPU 0: `--tensor-split 1,0`
     - GPU 1: `--tensor-split 0,1`
     - Both: `--tensor-split 0.5,0.5`
 
 - `ModelConfig`:
-  - 添加了可选的 `gpu_config: Optional[GpuConfig]` 字段
+  - Added the optional `gpu_config: Optional[GpuConfig]` field
 
-### 2. 配置文件更新 ✅
+### 2. Configuration File Updates ✅
 
-#### 文件: `config/llamacpp-config.yaml`
+#### File: `config/llamacpp-config.yaml`
 
-添加了GPU端口映射:
+Added GPU port mapping:
 ```yaml
 gpu_ports:
   gpu0: 8081
@@ -49,31 +49,31 @@ gpu_ports:
   both: 8081
 ```
 
-### 3. 适配器更新 ✅
+### 3. Adapter Updates ✅
 
-#### 文件: `src/llamacontroller/core/adapter.py`
+#### File: `src/llamacontroller/core/adapter.py`
 
-**更新的方法**:
+**Updated methods**:
 - `start_server()`:
-  - 添加了 `gpu_id: Optional[Union[int, str]]` 参数
-  - 将GPU ID传递给 `params.get_cli_arguments(gpu_id=gpu_id)`
-  - 自动处理GPU特定的tensor-split参数
+  - Added the `gpu_id: Optional[Union[int, str]]` parameter
+  - Passes the GPU ID to `params.get_cli_arguments(gpu_id=gpu_id)`
+  - Automatically handles the GPU-specific tensor-split argument
 
-**导入更新**:
-- 添加了 `Union` 到typing导入
+**Import updates**:
+- Added `Union` to the typing imports
 
-## 待完成工作
+## Remaining Work
 
-### 阶段1: 核心多实例支持
+### Phase 1: Core Multi-Instance Support
 
-#### 1.1 更新生命周期管理器 (高优先级)
-**文件**: `src/llamacontroller/core/lifecycle.py`
+#### 1.1 Update the Lifecycle Manager (High Priority)
+**File**: `src/llamacontroller/core/lifecycle.py`
 
-需要重大重构以支持多个GPU实例:
+Major refactoring is needed to support multiple GPU instances:
 
 ```python
 class GpuInstance:
-    """单个GPU实例的状态"""
+    """State of a single GPU instance"""
     gpu_id: Union[int, str]  # 0, 1, or "both"
     port: int
     adapter: LlamaCppAdapter
@@ -85,8 +85,8 @@ class ModelLifecycleManager:
     def __init__(self, config_manager: ConfigManager):
         self.config_manager = config_manager
         self.gpu_instances: Dict[Union[int, str], GpuInstance] = {}
-        # gpu_instances可能包含:
-        # {0: GpuInstance, 1: GpuInstance} 或
+        # gpu_instances may contain:
+        # {0: GpuInstance, 1: GpuInstance} or
         # {"both": GpuInstance}
     
     async def load_model(
@@ -94,40 +94,40 @@ class ModelLifecycleManager:
         model_id: str, 
         gpu_id: Union[int, str] = 0
     ) -> LoadModelResponse:
-        """在指定GPU上加载模型"""
-        # 1. 验证gpu_id有效 (0, 1, 或 "both")
-        # 2. 检查该GPU是否已经加载了模型
-        # 3. 如果是"both"模式，检查GPU 0和1是否都空闲
-        # 4. 确定端口 (从config.llama_cpp.gpu_ports)
-        # 5. 创建新的LlamaCppAdapter实例
-        # 6. 启动服务器，传递gpu_id
-        # 7. 创建并存储GpuInstance
-        # 8. 返回LoadModelResponse
+        """Load a model on the specified GPU"""
+        # 1. Validate that gpu_id is valid (0, 1, or "both")
+        # 2. Check whether that GPU already has a model loaded
+        # 3. In "both" mode, check that GPU 0 and GPU 1 are both idle
+        # 4. Determine the port (from config.llama_cpp.gpu_ports)
+        # 5. Create a new LlamaCppAdapter instance
+        # 6. Start the server, passing gpu_id
+        # 7. Create and store the GpuInstance
+        # 8. Return LoadModelResponse
     
     async def unload_model(
         self, 
         gpu_id: Union[int, str]
     ) -> UnloadModelResponse:
-        """从指定GPU卸载模型"""
-        # 1. 检查gpu_id是否有实例
-        # 2. 停止适配器
-        # 3. 从gpu_instances中移除
+        """Unload the model from the specified GPU"""
+        # 1. Check whether gpu_id has an instance
+        # 2. Stop the adapter
+        # 3. Remove it from gpu_instances
     
     async def get_status(self) -> ModelStatus:
-        """获取所有GPU的状态"""
-        # 返回所有GPU实例的状态
+        """Get the status of all GPUs"""
+        # Return the status of all GPU instances
     
     async def get_gpu_status(
         self, 
         gpu_id: Union[int, str]
     ) -> Optional[GpuInstanceStatus]:
-        """获取特定GPU的状态"""
+        """Get the status of a specific GPU"""
     
     async def get_all_gpu_statuses(self) -> Dict[str, GpuInstanceStatus]:
-        """获取所有GPU的状态字典"""
+        """Get a dictionary of the statuses of all GPUs"""
     
     def get_port_for_gpu(self, gpu_id: Union[int, str]) -> int:
-        """根据GPU ID获取端口"""
+        """Get the port based on the GPU ID"""
         if gpu_id == 0:
             return self.config_manager.llama_cpp.gpu_ports.gpu0
         elif gpu_id == 1:
@@ -136,26 +136,26 @@ class ModelLifecycleManager:
             return self.config_manager.llama_cpp.gpu_ports.both
     
     def get_gpu_for_model(self, model_id: str) -> Optional[Union[int, str]]:
-        """查找哪个GPU加载了指定模型"""
+        """Find which GPU has the specified model loaded"""
         for gpu_id, instance in self.gpu_instances.items():
             if instance.model_id == model_id:
                 return gpu_id
         return None
 ```
 
-**关键变化**:
-- 从单适配器改为多适配器架构
-- 每个GPU实例有自己的适配器和HTTP客户端
-- 需要跟踪哪个GPU加载了哪个模型
-- 支持同时运行多个llama-server进程
+**Key changes**:
+- Switch from a single adapter to a multi-adapter architecture
+- Each GPU instance has its own adapter and HTTP client
+- Need to track which GPU has which model loaded
+- Support running multiple llama-server processes at the same time
 
-#### 1.2 更新生命周期模型
-**文件**: `src/llamacontroller/models/lifecycle.py`
+#### 1.2 Update the Lifecycle Models
+**File**: `src/llamacontroller/models/lifecycle.py`
 
-需要添加:
+Need to add:
 ```python
 class GpuInstanceStatus(BaseModel):
-    """单个GPU实例的状态"""
+    """State of a single GPU instance"""
     gpu_id: Union[int, str]
     port: int
     model_id: Optional[str]
@@ -166,81 +166,81 @@ class GpuInstanceStatus(BaseModel):
     pid: Optional[int]
 
 class AllGpuStatus(BaseModel):
-    """所有GPU的状态"""
+    """State of all GPUs"""
     gpu0: Optional[GpuInstanceStatus]
     gpu1: Optional[GpuInstanceStatus]
     both: Optional[GpuInstanceStatus]
 ```
 
-### 阶段2: API端点更新
+### Phase 2: API Endpoint Updates
 
-#### 2.1 更新管理API
-**文件**: `src/llamacontroller/api/management.py`
+#### 2.1 Update the Management API
+**File**: `src/llamacontroller/api/management.py`
 
-**需要修改的端点**:
+**Endpoints to modify**:
 
 ```python
 @router.post("/api/v1/models/load")
 async def load_model(request: LoadModelRequest):
-    # LoadModelRequest需要添加gpu_id字段
-    # 调用lifecycle_manager.load_model(model_id, gpu_id)
+    # LoadModelRequest needs a gpu_id field added
+    # Call lifecycle_manager.load_model(model_id, gpu_id)
 
 @router.post("/api/v1/models/unload")
 async def unload_model(request: UnloadModelRequest):
-    # UnloadModelRequest需要添加gpu_id字段
-    # 调用lifecycle_manager.unload_model(gpu_id)
+    # UnloadModelRequest needs a gpu_id field added
+    # Call lifecycle_manager.unload_model(gpu_id)
 
 @router.get("/api/v1/models/status")
 async def get_model_status():
-    # 返回所有GPU的状态
+    # Return the status of all GPUs
 
-# 新端点
+# New endpoints
 @router.get("/api/v1/gpu/status")
 async def get_gpu_statuses():
-    """获取所有GPU状态"""
+    """Get the status of all GPUs"""
     return await lifecycle_manager.get_all_gpu_statuses()
 
 @router.get("/api/v1/gpu/{gpu_id}/status")
 async def get_gpu_status(gpu_id: Union[int, str]):
-    """获取特定GPU状态"""
+    """Get the status of a specific GPU"""
     return await lifecycle_manager.get_gpu_status(gpu_id)
 ```
 
-#### 2.2 更新API模型
-**文件**: `src/llamacontroller/models/api.py`
+#### 2.2 Update the API Models
+**File**: `src/llamacontroller/models/api.py`
 
 ```python
 class LoadModelRequest(BaseModel):
     model_id: str
-    gpu_id: Union[int, str] = 0  # 默认GPU 0
+    gpu_id: Union[int, str] = 0  # Default to GPU 0
 
 class UnloadModelRequest(BaseModel):
-    gpu_id: Union[int, str]  # 指定要卸载的GPU
+    gpu_id: Union[int, str]  # The GPU to unload
 
 class SwitchModelRequest(BaseModel):
     model_id: str
-    gpu_id: Union[int, str] = 0  # 指定要切换到的GPU
+    gpu_id: Union[int, str] = 0  # The GPU to switch to
 ```
 
-#### 2.3 更新Ollama API路由
-**文件**: `src/llamacontroller/api/ollama.py`
+#### 2.3 Update the Ollama API Routing
+**File**: `src/llamacontroller/api/ollama.py`
 
-需要实现请求路由逻辑:
+Need to implement request routing logic:
 ```python
 async def route_to_correct_gpu(model_id: str) -> int:
-    """确定哪个GPU有此模型并返回端口"""
+    """Determine which GPU has this model and return its port"""
     gpu_id = lifecycle_manager.get_gpu_for_model(model_id)
     if gpu_id is None:
         raise HTTPException(404, "Model not loaded on any GPU")
     return lifecycle_manager.get_port_for_gpu(gpu_id)
 ```
 
-### 阶段3: Web UI更新
+### Phase 3: Web UI Updates
 
-#### 3.1 更新Dashboard模板
-**文件**: `src/llamacontroller/web/templates/dashboard.html`
+#### 3.1 Update the Dashboard Template
+**File**: `src/llamacontroller/web/templates/dashboard.html`
 
-需要添加GPU选择控件:
+Need to add a GPU selection control:
 ```html
 <form hx-post="/dashboard/load-model" ...>
     <select name="model_id">...</select>
@@ -253,10 +253,10 @@ async def route_to_correct_gpu(model_id: str) -> int:
 </form>
 ```
 
-#### 3.2 更新模型状态显示
-**文件**: `src/llamacontroller/web/templates/partials/model_status.html`
+#### 3.2 Update the Model Status Display
+**File**: `src/llamacontroller/web/templates/partials/model_status.html`
 
-显示每个GPU的状态:
+Show the status of each GPU:
 ```html
 <div class="gpu-status">
     <h3>GPU 0 (Port 8081)</h3>
@@ -272,22 +272,22 @@ async def route_to_correct_gpu(model_id: str) -> int:
 
 <div class="gpu-status">
     <h3>GPU 1 (Port 8088)</h3>
-    <!-- 类似内容 -->
+    <!-- Similar content -->
 </div>
 ```
 
-#### 3.3 更新Web路由
-**文件**: `src/llamacontroller/web/routes.py`
+#### 3.3 Update the Web Routes
+**File**: `src/llamacontroller/web/routes.py`
 
 ```python
 @router.post("/dashboard/load-model")
 async def load_model(
     request: Request,
     model_id: str = Form(...),
-    gpu_id: str = Form("0"),  # 新增
+    gpu_id: str = Form("0"),  # New
     current_user: User = Depends(get_current_user)
 ):
-    # 转换gpu_id ("0", "1", "both")
+    # Convert gpu_id ("0", "1", "both")
     gpu_param = int(gpu_id) if gpu_id in ["0", "1"] else "both"
     await lifecycle_manager.load_model(model_id, gpu_param)
     # ...
@@ -295,7 +295,7 @@ async def load_model(
 @router.post("/dashboard/unload-model")
 async def unload_model(
     request: Request,
-    gpu_id: str = Form(...),  # 新增
+    gpu_id: str = Form(...),  # New
     current_user: User = Depends(get_current_user)
 ):
     gpu_param = int(gpu_id) if gpu_id in ["0", "1"] else "both"
@@ -303,95 +303,95 @@ async def unload_model(
     # ...
 ```
 
-### 阶段4: 测试
+### Phase 4: Testing
 
-#### 4.1 单元测试
-- 测试GPU配置解析
-- 测试端口映射逻辑
-- 测试tensor-split参数生成
+#### 4.1 Unit Tests
+- Test GPU config parsing
+- Test port mapping logic
+- Test tensor-split argument generation
 
-#### 4.2 集成测试
-- 测试在GPU 0上加载模型
-- 测试在GPU 1上加载模型
-- 测试在两个GPU上加载模型
-- 测试同时在不同GPU上加载不同模型
-- 测试从特定GPU卸载模型
-- 测试API请求路由到正确的GPU
+#### 4.2 Integration Tests
+- Test loading a model on GPU 0
+- Test loading a model on GPU 1
+- Test loading a model on both GPUs
+- Test loading different models on different GPUs at the same time
+- Test unloading a model from a specific GPU
+- Test routing API requests to the correct GPU
 
-#### 4.3 端到端测试
-- 测试完整的Web UI工作流
-- 测试Ollama API兼容性
+#### 4.3 End-to-End Tests
+- Test the complete Web UI workflow
+- Test Ollama API compatibility
 
-### 阶段5: 文档更新
+### Phase 5: Documentation Updates
 
-#### 5.1 用户文档
-- 更新QUICKSTART.md
-- 添加GPU选择指南
-- 添加配置示例
+#### 5.1 User Documentation
+- Update QUICKSTART.md
+- Add a GPU selection guide
+- Add configuration examples
 
-#### 5.2 API文档
-- 更新API端点文档
-- 添加GPU参数说明
+#### 5.2 API Documentation
+- Update the API endpoint documentation
+- Add GPU parameter descriptions
 
-## 技术注意事项
+## Technical Notes
 
-### 端口冲突处理
+### Port Conflict Handling
 - GPU 0: 8081
 - GPU 1: 8088
-- Both: 8081 (与GPU 0共享，因为是单一进程)
+- Both: 8081 (shared with GPU 0, because it is a single process)
 
-### 进程管理
-- 每个GPU实例需要独立的LlamaCppAdapter
-- 每个适配器管理自己的subprocess.Popen
-- 每个适配器有自己的HTTP client指向不同端口
+### Process Management
+- Each GPU instance needs its own LlamaCppAdapter
+- Each adapter manages its own subprocess.Popen
+- Each adapter has its own HTTP client pointing to a different port
 
-### 状态管理
-- gpu_instances字典的key可以是int或str
-- "both"模式使用单一实例，占用GPU 0的端口
-- 需要验证GPU可用性（不能同时加载GPU 0和"both"）
+### State Management
+- The keys of the gpu_instances dictionary can be int or str
+- "both" mode uses a single instance and occupies GPU 0's port
+- GPU availability must be validated (GPU 0 and "both" cannot be loaded at the same time)
 
-### HTTP客户端
-- 每个适配器的httpx.AsyncClient指向不同端口
-- 需要正确的清理和关闭
+### HTTP Client
+- Each adapter's httpx.AsyncClient points to a different port
+- Proper cleanup and closing are required
 
-## 实现优先级
+## Implementation Priorities
 
-1. **高优先级** (核心功能):
-   - [x] 配置模型更新
-   - [ ] 生命周期管理器重构
-   - [ ] API模型更新
-   - [ ] 管理API端点更新
+1. **High priority** (core functionality):
+   - [x] Configuration model updates
+   - [ ] Lifecycle manager refactoring
+   - [ ] API model updates
+   - [ ] Management API endpoint updates
 
-2. **中优先级** (用户界面):
-   - [ ] Web UI更新
-   - [ ] Ollama API路由
+2. **Medium priority** (user interface):
+   - [ ] Web UI updates
+   - [ ] Ollama API routing
 
-3. **低优先级** (增强):
-   - [ ] 内存监控
-   - [ ] GPU负载均衡
-   - [ ] 自动GPU选择
+3. **Low priority** (enhancements):
+   - [ ] Memory monitoring
+   - [ ] GPU load balancing
+   - [ ] Automatic GPU selection
 
-## 当前状态
+## Current Status
 
-**已完成**: 
-- ✅ 配置基础设施 (模型、YAML)
-- ✅ 适配器GPU参数支持
+**Completed**: 
+- ✅ Configuration infrastructure (models, YAML)
+- ✅ Adapter GPU parameter support
 
-**进行中**:
-- ⏳ 生命周期管理器重构 (下一步)
+**In progress**:
+- ⏳ Lifecycle manager refactoring (next step)
 
-**未开始**:
-- ⏳ API端点更新
-- ⏳ Web UI更新
-- ⏳ 测试
-- ⏳ 文档
+**Not started**:
+- ⏳ API endpoint updates
+- ⏳ Web UI updates
+- ⏳ Testing
+- ⏳ Documentation
 
-**项目总体进度**: 
+**Overall project progress**: 
 - Phase 1-5: 100%
 - Multi-GPU Enhancement: 25%
 
 ---
 
-**会话时间**: 2025-11-12 21:01 - 进行中  
-**主要成果**: 完成配置模型和适配器的GPU支持基础  
-**下一步**: 重构生命周期管理器以支持多GPU实例
+**Session time**: 2025-11-12 21:01 - in progress  
+**Key accomplishment**: Completed the GPU support foundation for the configuration models and adapter  
+**Next step**: Refactor the lifecycle manager to support multiple GPU instances

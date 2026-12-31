@@ -1,46 +1,46 @@
 # GPU Mock Testing Guide
 
-本指南说明如何在没有真实 GPU 的机器上测试 GPU 状态检测功能。
+This guide explains how to test GPU status detection on a machine without a real GPU.
 
-> **重要**：`gpu_detection.mock_mode` / `mock_data_path` 配置项目前**不会**被检测器读取。Mock 仅在 `tests/mock/nvidia-smi.bat` 存在时生效——`GpuDetector` 会把 `tests/mock/` 加到 `PATH` 前面，从而调用模拟的 `nvidia-smi`。要测试真实 GPU，请移走/重命名该文件。切换场景请使用环境变量 `NVIDIA_SMI_MOCK_FILE`（指向 `tests/mock/scenarios/` 下的文件），详见 `tests/mock/README.md`。下文中通过 `mock_mode` 配置启用的步骤已过时。
+> **Important**: The `gpu_detection.mock_mode` / `mock_data_path` config keys are currently **not** read by the detector. The mock only takes effect when `tests/mock/nvidia-smi.bat` exists—`GpuDetector` prepends `tests/mock/` to `PATH`, so the fake `nvidia-smi` is invoked. To test with a real GPU, move/rename that file. To switch scenarios, use the environment variable `NVIDIA_SMI_MOCK_FILE` (pointing to a file under `tests/mock/scenarios/`); see `tests/mock/README.md` for details. The steps below that enable the mock via the `mock_mode` config are outdated.
 
-## 有状态 Mock（模拟 llama-server 占用显存）
+## Stateful Mock (Simulating llama-server GPU Memory Usage)
 
-`tests/mock/fake_llama_server.py` 与 `tests/mock/llama-server.bat` 提供模拟的 llama-server。设置 `MOCK_GPU_STATE_DIR` 后，模拟的 `nvidia-smi` 会在基础输出（`gpu_output.txt`：四个 48GB GPU）上叠加正在运行的模拟 llama-server 占用的显存，并在进程表中列出它们，这样在 Web UI 加载/卸载模型时能看到 GPU 状态随之变化：
+`tests/mock/fake_llama_server.py` and `tests/mock/llama-server.bat` provide a fake llama-server. When `MOCK_GPU_STATE_DIR` is set, the fake `nvidia-smi` overlays the memory used by running fake llama-server processes on top of the base output (`gpu_output.txt`: four 48GB GPUs) and lists them in the process table, so you can see the GPU status change as models are loaded/unloaded in the Web UI:
 
 ```powershell
-$env:MOCK_GPU_STATE_DIR = "$env:TEMP\mock_gpu"   # 启动应用前设置
-$env:MOCK_LLAMA_MEMORY_MB = "22528"              # 每个模型占用的显存 (MiB，默认 22528)
+$env:MOCK_GPU_STATE_DIR = "$env:TEMP\mock_gpu"   # Set before starting the app
+$env:MOCK_LLAMA_MEMORY_MB = "22528"              # Memory used per model (MiB, default 22528)
 ```
 
-单个模型可在 `cli_params` 中设置 `mock-memory-mb`（仅限模拟服务器）。多 GPU 加载时显存平均分配；进程退出后显存自动释放。
+An individual model can set `mock-memory-mb` in `cli_params` (fake server only). When loaded across multiple GPUs, memory is split evenly; memory is released automatically when the process exits.
 
-`scripts/check_gpu_process_ids.py` 可用于检查检测到的 GPU 进程 ID。nvidia-smi 解析已兼容 `N/A` 的 GI/CI 列（非 MIG 模式）和 `C+G` 类型。
+`scripts/check_gpu_process_ids.py` can be used to inspect detected GPU process IDs. nvidia-smi parsing handles `N/A` in the GI/CI columns (non-MIG mode) and the `C+G` type.
 
-## 配置说明
+## Configuration
 
-### 启用 Mock 模式
+### Enabling Mock Mode
 
-在 `config/llamacpp-config.yaml` 中设置：
+Set in `config/llamacpp-config.yaml`:
 
 ```yaml
 gpu_detection:
   enabled: true
-  memory_threshold_mb: 30  # GPU 被视为占用的内存阈值（MB）
-  mock_mode: true  # 启用 mock 模式，使用模拟数据而不是真实的 nvidia-smi
-  mock_data_path: "tests/mock/gpu_output.txt"  # mock 数据文件路径
+  memory_threshold_mb: 30  # Memory threshold (MB) above which a GPU is considered occupied
+  mock_mode: true  # Enable mock mode, using simulated data instead of the real nvidia-smi
+  mock_data_path: "tests/mock/gpu_output.txt"  # Path to the mock data file
 ```
 
-### Mock 数据文件
+### Mock Data File
 
-系统使用 `tests/mock/gpu_output.txt` 作为默认的 mock 数据。该文件包含模拟的 nvidia-smi 输出：
+The system uses `tests/mock/gpu_output.txt` as the default mock data. This file contains simulated nvidia-smi output:
 
-- **GPU 0**: 1MiB 内存使用（低于阈值 30MB）→ 显示为 **Idle**
-- **GPU 1**: 363MiB 内存使用（高于阈值 30MB）→ 显示为 **Occupied**
+- **GPU 0**: 1MiB memory used (below the 30MB threshold) → shown as **Idle**
+- **GPU 1**: 363MiB memory used (above the 30MB threshold) → shown as **Occupied**
 
-## 不同场景测试
+## Testing Different Scenarios
 
-`tests/mock/scenarios/` 目录包含不同的测试场景：
+The `tests/mock/scenarios/` directory contains various test scenarios:
 
 ### 1. mixed_status.txt
 - GPU 0: Idle (1MiB)
@@ -56,35 +56,35 @@ gpu_detection:
 
 ### 4. single_gpu.txt
 - GPU 0: Idle (1MiB)
-- 仅一个 GPU
+- Only one GPU
 
-## 切换测试场景
+## Switching Test Scenarios
 
-要使用不同的场景，修改 `config/llamacpp-config.yaml`：
+To use a different scenario, edit `config/llamacpp-config.yaml`:
 
 ```yaml
 mock_data_path: "tests/mock/scenarios/all_occupied.txt"
 ```
 
-然后重启服务器。
+Then restart the server.
 
-## 启动服务器
+## Starting the Server
 
-### 方法 1: 直接启动（推荐用于 mock 模式）
+### Method 1: Start directly (recommended for mock mode)
 ```powershell
 python run.py
 ```
 
-### 方法 2: 使用 PowerShell 启动脚本（推荐用于 Windows）
+### Method 2: Use the PowerShell start script (recommended for Windows)
 ```powershell
 .\start_with_mock_gpu.ps1
 ```
 
-这个脚本会自动将 mock 目录添加到 PATH 并启动应用。
+This script automatically adds the mock directory to PATH and starts the app.
 
-### 方法 3: 手动添加 Mock 到 PATH（高级用户）
+### Method 3: Manually add the mock to PATH (advanced users)
 
-如果你想手动控制 PATH 设置，可以这样做：
+If you want to control the PATH setup manually, you can do this:
 
 **Windows Command Prompt:**
 ```cmd
@@ -104,69 +104,69 @@ export PATH="$(pwd)/tests/mock:$PATH"
 python run.py
 ```
 
-这种方法会在运行期间临时修改 PATH，让系统找到 mock 的 `nvidia-smi.bat` 而不是真实的 nvidia-smi。
+This method temporarily modifies PATH for the duration of the run, so the system finds the mock `nvidia-smi.bat` instead of the real nvidia-smi.
 
-## 验证 GPU 状态
+## Verifying GPU Status
 
-1. 启动服务器后，访问 http://localhost:3000
-2. 登录到仪表板
-3. 查看 "GPU Status" 部分
+1. After starting the server, visit http://localhost:3000
+2. Log in to the dashboard
+3. Look at the "GPU Status" section
 
-### 预期显示（使用默认 gpu_output.txt）
+### Expected Display (using the default gpu_output.txt)
 
 - **GPU 0**: 
-  - 状态: 灰色背景
-  - 标签: "Idle"
-  - 内存: 1MiB / 46068MiB
+  - Status: gray background
+  - Label: "Idle"
+  - Memory: 1MiB / 46068MiB
 
 - **GPU 1**: 
-  - 状态: 黄色背景 ⚠️
-  - 标签: "Occupied"
-  - 信息: "Occupied by someone else"
-  - 内存: 363MiB / 46068MiB
+  - Status: yellow background ⚠️
+  - Label: "Occupied"
+  - Info: "Occupied by someone else"
+  - Memory: 363MiB / 46068MiB
 
-## 日志验证
+## Log Verification
 
-启动时应看到以下日志：
+On startup you should see the following logs:
 
 ```
 GPU Detector initialized: threshold=30MB, mock_mode=True
 ModelLifecycleManager initialized with multi-GPU support
 ```
 
-访问仪表板时，不应再看到 "nvidia-smi not found" 错误。
+When accessing the dashboard, you should no longer see the "nvidia-smi not found" error.
 
-## 切换回真实 GPU 模式
+## Switching Back to Real GPU Mode
 
-在有真实 GPU 的机器上，将配置改回：
+On a machine with a real GPU, change the config back:
 
 ```yaml
 gpu_detection:
   enabled: true
   memory_threshold_mb: 30
-  mock_mode: false  # 禁用 mock 模式
+  mock_mode: false  # Disable mock mode
   mock_data_path: "tests/mock/gpu_output.txt"
 ```
 
-## 故障排查
+## Troubleshooting
 
-### 问题: 仍然显示 "nvidia-smi not found"
+### Problem: "nvidia-smi not found" is still shown
 
-**原因**: `mock_mode: false` 时系统会尝试运行真实的 nvidia-smi
+**Cause**: With `mock_mode: false`, the system tries to run the real nvidia-smi
 
-**解决**: 确保 `mock_mode: true` 在配置文件中
+**Solution**: Make sure `mock_mode: true` is set in the config file
 
-### 问题: GPU 1 没有显示为 Occupied
+### Problem: GPU 1 is not shown as Occupied
 
-**原因**: 可能使用了错误的 mock 数据文件
+**Cause**: The wrong mock data file may be in use
 
-**解决**: 
-1. 检查 `mock_data_path` 路径是否正确
-2. 检查文件内容是否包含 GPU 1 的高内存使用数据
-3. 确认 `memory_threshold_mb` 设置（默认 30MB）
+**Solution**: 
+1. Check that the `mock_data_path` path is correct
+2. Check that the file contains high memory usage data for GPU 1
+3. Confirm the `memory_threshold_mb` setting (default 30MB)
 
-### 问题: 所有 GPU 都显示为 Idle
+### Problem: All GPUs are shown as Idle
 
-**原因**: `memory_threshold_mb` 设置过高
+**Cause**: `memory_threshold_mb` is set too high
 
-**解决**: 降低阈值，例如改为 30MB
+**Solution**: Lower the threshold, for example to 30MB

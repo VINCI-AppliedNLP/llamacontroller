@@ -1,26 +1,26 @@
-# 访问 llama-server Web 界面
+# Accessing the llama-server Web Interface
 
-当你加载一个模型后，llama-server 会自动启动并提供一个内置的 Web 聊天界面。
+After you load a model, llama-server starts automatically and provides a built-in web chat interface.
 
-## 快速开始
+## Quick Start
 
-### 1. 启动 LlamaController
+### 1. Start LlamaController
 
 ```bash
 python run.py
 ```
 
-服务器将在 `http://localhost:3000` 启动。
+The server will start at `http://localhost:3000`.
 
-### 2. 检查 llama-server 状态
+### 2. Check the llama-server status
 
-访问根端点查看当前状态：
+Visit the root endpoint to see the current status:
 
 ```bash
 curl http://localhost:3000/
 ```
 
-**未加载模型时的响应**:
+**Response when no model is loaded**:
 ```json
 {
   "name": "LlamaController",
@@ -39,9 +39,9 @@ curl http://localhost:3000/
 }
 ```
 
-### 3. 加载模型
+### 3. Load a model
 
-使用管理 API 加载模型：
+Load a model using the management API:
 
 ```bash
 curl -X POST http://localhost:3000/api/v1/models/load \
@@ -49,7 +49,7 @@ curl -X POST http://localhost:3000/api/v1/models/load \
   -d '{"model_id": "phi-4-reasoning"}'
 ```
 
-或使用 PowerShell：
+Or use PowerShell:
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/v1/models/load `
@@ -57,15 +57,15 @@ Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/v1/models/load `
   -Body '{"model_id":"phi-4-reasoning"}'
 ```
 
-### 4. 获取 llama-server URL
+### 4. Get the llama-server URL
 
-模型加载后，再次查看根端点：
+After the model is loaded, check the root endpoint again:
 
 ```bash
 curl http://localhost:3000/
 ```
 
-**模型加载后的响应**:
+**Response after the model is loaded**:
 ```json
 {
   "name": "LlamaController",
@@ -86,27 +86,27 @@ curl http://localhost:3000/
 }
 ```
 
-### 5. 访问 Web 界面
+### 5. Access the web interface
 
-在浏览器中打开显示的 URL：
+Open the displayed URL in your browser:
 
 ```
 http://127.0.0.1:8080
 ```
 
-这将打开 llama.cpp 的内置聊天界面，您可以直接与模型交互！
+This opens llama.cpp's built-in chat interface, where you can interact with the model directly!
 
 ---
 
-## 其他获取 URL 的方式
+## Other Ways to Get the URL
 
-### 方式 1: 查看模型状态端点
+### Option 1: Check the model status endpoint
 
 ```bash
 curl http://localhost:3000/api/v1/models/status
 ```
 
-响应示例：
+Example response:
 ```json
 {
   "model_id": "phi-4-reasoning",
@@ -122,14 +122,14 @@ curl http://localhost:3000/api/v1/models/status
 }
 ```
 
-### 方式 2: 使用 Swagger UI
+### Option 2: Use Swagger UI
 
-1. 访问 `http://localhost:3000/docs`
-2. 找到 `GET /` 端点
-3. 点击 "Try it out" 和 "Execute"
-4. 查看响应中的 `llama_server.web_interface`
+1. Visit `http://localhost:3000/docs`
+2. Find the `GET /` endpoint
+3. Click "Try it out" and "Execute"
+4. Look at `llama_server.web_interface` in the response
 
-### 方式 3: 使用 Python 脚本
+### Option 3: Use a Python script
 
 ```python
 import requests
@@ -139,64 +139,64 @@ data = response.json()
 
 if data["llama_server"]["status"] == "running":
     url = data["llama_server"]["web_interface"]
-    print(f"llama-server 正在运行: {url}")
-    print(f"当前模型: {data['llama_server']['model']}")
+    print(f"llama-server is running: {url}")
+    print(f"Current model: {data['llama_server']['model']}")
 else:
-    print("llama-server 未运行")
+    print("llama-server is not running")
     print(data["llama_server"]["message"])
 ```
 
 ---
 
-## llama-server Web 界面功能
+## llama-server Web Interface Features
 
-当你访问 llama-server 的 web 界面时，你可以：
+When you visit the llama-server web interface, you can:
 
-- ✅ **实时聊天**: 直接与加载的模型对话
-- ✅ **调整参数**: 修改温度、top-p、top-k 等参数
-- ✅ **查看令牌**: 实时查看生成的令牌数
-- ✅ **性能指标**: 查看推理速度和延迟
-- ✅ **上下文管理**: 查看和管理对话上下文
+- ✅ **Real-time chat**: Talk directly with the loaded model
+- ✅ **Adjust parameters**: Change temperature, top-p, top-k, and more
+- ✅ **View tokens**: See the number of generated tokens in real time
+- ✅ **Performance metrics**: View inference speed and latency
+- ✅ **Context management**: View and manage the conversation context
 
 ---
 
-## 端口配置
+## Port Configuration
 
-默认端口是 `8080`。如需修改，编辑 `config/llamacpp-config.yaml`:
+The default port is `8080`. To change it, edit `config/llamacpp-config.yaml`:
 
 ```yaml
 default_host: "127.0.0.1"
-default_port: 8080  # 修改为其他端口
+default_port: 8080  # Change to another port
 ```
 
 ---
 
-## 故障排除
+## Troubleshooting
 
-### 问题: URL 显示但无法访问
+### Problem: The URL is shown but cannot be accessed
 
-**可能原因**:
-- 模型仍在加载中
-- 防火墙阻止了连接
-- 端口被其他程序占用
+**Possible causes**:
+- The model is still loading
+- A firewall is blocking the connection
+- The port is in use by another program
 
-**解决方案**:
-1. 等待几秒钟让模型完全加载
-2. 检查防火墙设置
-3. 使用健康检查验证: `curl http://127.0.0.1:8080/health`
+**Solutions**:
+1. Wait a few seconds for the model to finish loading
+2. Check your firewall settings
+3. Verify with the health check: `curl http://127.0.0.1:8080/health`
 
-### 问题: llama_server 状态为 stopped
+### Problem: llama_server status is stopped
 
-**解决方案**:
-1. 确认模型已加载: `curl http://localhost:3000/api/v1/models/status`
-2. 检查模型文件路径是否正确
-3. 查看 LlamaController 日志: `logs/app.log`
+**Solutions**:
+1. Confirm the model is loaded: `curl http://localhost:3000/api/v1/models/status`
+2. Check that the model file path is correct
+3. Check the LlamaController log: `logs/app.log`
 
-### 问题: 想要更改模型
+### Problem: Want to change the model
 
-**解决方案**:
+**Solution**:
 ```bash
-# 切换到另一个模型
+# Switch to another model
 curl -X POST http://localhost:3000/api/v1/models/switch \
   -H "Content-Type: application/json" \
   -d '{"model_id": "qwen3-coder-30b"}'
@@ -204,34 +204,34 @@ curl -X POST http://localhost:3000/api/v1/models/switch \
 
 ---
 
-## 完整工作流程示例
+## Complete Workflow Example
 
 ```bash
-# 1. 启动 LlamaController
+# 1. Start LlamaController
 python run.py
 
-# 2. 在另一个终端，加载模型
+# 2. In another terminal, load a model
 curl -X POST http://localhost:3000/api/v1/models/load \
   -H "Content-Type: application/json" \
   -d '{"model_id": "phi-4-reasoning"}'
 
-# 3. 获取 llama-server URL
+# 3. Get the llama-server URL
 curl http://localhost:3000/ | grep web_interface
 
-# 4. 在浏览器中打开 http://127.0.0.1:8080
+# 4. Open http://127.0.0.1:8080 in your browser
 
-# 5. 开始聊天！
+# 5. Start chatting!
 ```
 
 ---
 
-## 相关文档
+## Related Documents
 
-- [API 测试报告](./API_TEST_REPORT.md) - 完整的 API 端点文档
-- [快速开始指南](./QUICKSTART.md) - 项目设置和配置
-- [测试指南](../TESTING.md) - 完整的集成测试
+- [API Test Report](./API_TEST_REPORT.md) - Complete API endpoint documentation
+- [Quick Start Guide](./QUICKSTART.md) - Project setup and configuration
+- [Testing Guide](../TESTING.md) - Complete integration tests
 
 ---
 
-**文档更新**: 2025-11-12  
-**版本**: 1.0
+**Document updated**: 2025-11-12  
+**Version**: 1.0

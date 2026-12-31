@@ -8,7 +8,7 @@
 [![Status](https://img.shields.io/badge/status-beta-yellow.svg)](https://github.com/jianlins/llamacontroller)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](http://makeapullrequest.com)
 
-![项目截图](docs/image.png)
+![Project Screenshot](docs/image.png)
 
 A WebUI-based management system for llama.cpp model lifecycle with Ollama API compatibility.
 

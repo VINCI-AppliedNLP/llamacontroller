@@ -1,32 +1,32 @@
-# Token认证使用指南
+# Token Authentication Guide
 
-## 概述
+## Overview
 
-LlamaController实现了完整的Token认证系统，允许多用户通过API Token安全访问llama.cpp服务。
+LlamaController implements a complete token authentication system that lets multiple users securely access the llama.cpp service through API tokens.
 
-## 架构
+## Architecture
 
 ```
-客户端应用
+Client application
   ↓
-Authorization: Bearer llc_xxx (用户Token)
+Authorization: Bearer llc_xxx (user token)
   ↓
 LlamaController (localhost:3000)
-  ├─ Token验证 ✓
-  ├─ 权限检查 ✓
-  └─ 代理请求
+  ├─ Token validation ✓
+  ├─ Permission check ✓
+  └─ Proxy request
       ↓
-  Authorization: Bearer <internal-key> (可选)
+  Authorization: Bearer <internal-key> (optional)
       ↓
 llama.cpp server (localhost:8080)
-  └─ 只监听localhost
+  └─ Listens on localhost only
 ```
 
-## 配置llama.cpp API Key（可选）
+## Configure the llama.cpp API Key (Optional)
 
-### 1. 编辑配置文件
+### 1. Edit the configuration file
 
-编辑 `config/llamacpp-config.yaml`:
+Edit `config/llamacpp-config.yaml`:
 
 ```yaml
 llama_cpp:
@@ -34,10 +34,10 @@ llama_cpp:
   default_host: "127.0.0.1"
   default_port: 8080
   
-  # 启用llama-server内部认证（可选，推荐生产环境）
+  # Enable llama-server internal authentication (optional, recommended for production)
   api_key: "your-secure-internal-key-2024"
   
-  # 或者不启用（开发环境）
+  # Or leave it disabled (development)
   # api_key: null
   
   log_level: "info"
@@ -46,70 +46,70 @@ llama_cpp:
   timeout_seconds: 300
 ```
 
-### 2. 何时使用llama.cpp API Key
+### 2. When to use the llama.cpp API Key
 
-**推荐启用（设置api_key）：**
-- ✅ 生产环境
-- ✅ 多租户部署
-- ✅ 需要额外安全层
+**Recommended (set api_key):**
+- ✅ Production environments
+- ✅ Multi-tenant deployments
+- ✅ When an extra security layer is needed
 
-**可以不启用（api_key: null）：**
-- ✅ 开发测试环境
-- ✅ llama-server只监听localhost
-- ✅ 已经有防火墙保护
+**Can be left disabled (api_key: null):**
+- ✅ Development and test environments
+- ✅ llama-server listens on localhost only
+- ✅ A firewall is already in place
 
-### 3. 安全说明
+### 3. Security notes
 
-- **llama.cpp API key**: 仅用于LlamaController与llama-server之间的内部通信
-- **用户不需要知道**: 这个key对用户透明
-- **用户使用LlamaController tokens**: 格式为 `llc_xxx`
+- **llama.cpp API key**: used only for internal communication between LlamaController and llama-server
+- **Users do not need to know it**: the key is transparent to users
+- **Users use LlamaController tokens**: the format is `llc_xxx`
 
-## 创建和使用API Token
+## Creating and Using API Tokens
 
-### 方法1: 通过Web UI创建
+### Method 1: Create via the Web UI
 
-1. 登录Web UI: `http://localhost:3000/login`
+1. Log in to the Web UI: `http://localhost:3000/login`
    ```
-   用户名: admin
-   密码: admin123
+   Username: admin
+   Password: admin123
    ```
 
-2. 访问Token管理页面: `http://localhost:3000/tokens`
+2. Open the token management page: `http://localhost:3000/tokens`
 
-3. 点击"Create New Token"按钮
+3. Click the "Create New Token" button
 
-4. 填写信息:
-   - **Name**: Token名称（例如：my-app-token）
-   - **Expires Days**: 过期天数（1-365），留空则永不过期
+4. Fill in the details:
+   - **Name**: token name (for example: my-app-token)
+   - **Expires Days**: number of days until expiry (1-365); leave empty for no expiry
 
-5. 复制生成的Token（只显示一次！）
+5. Copy the generated token (it is shown only once!)
    ```
    llc_a7f3e9d2c1b4f8e6d5a3c9b7e4f2d8c6a1b5c9
    ```
 
-### 方法2: 通过API创建
+### Method 2: Create via the API
 
 ```bash
-# 首先登录获取session
+# First log in to get a session
 curl -X POST http://localhost:3000/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{"username":"admin","password":"admin123"}'
 
-# 使用session创建token
+# Create a token using the session
 curl -X POST http://localhost:3000/api/v1/tokens \
   -H "Cookie: session_id=YOUR_SESSION_ID" \
   -H "Content-Type: application/json" \
   -d '{"name":"my-api-token","expires_days":30}'
 ```
 
-## 使用Token访问API
+## Accessing the API with a Token
 
-### Ollama兼容API
+### Ollama-Compatible API
 
-所有Ollama API端点都需要Token认证：
+All Ollama API endpoints require token authentication:
 
 ```bash
-# 文本生成
+# Text generation
 curl -X POST http://localhost:3000/api/generate \
   -H "Authorization: Bearer llc_your_token_here" \
   -H "Content-Type: application/json" \
@@ -119,7 +119,7 @@ curl -X POST http://localhost:3000/api/generate \
     "stream": false
   }'
 
-# 聊天补全
+# Chat completion
 curl -X POST http://localhost:3000/api/chat \
   -H "Authorization: Bearer llc_your_token_here" \
   -H "Content-Type: application/json" \
@@ -130,17 +130,17 @@ curl -X POST http://localhost:3000/api/chat \
     ]
   }'
 
-# 列出模型
+# List models
 curl http://localhost:3000/api/tags \
   -H "Authorization: Bearer llc_your_token_here"
 ```
 
-### Python示例
+### Python Example
 
 ```python
 import requests
 
-# 配置
+# Configuration
 BASE_URL = "http://localhost:3000"
 API_TOKEN = "llc_your_token_here"
 
@@ -149,7 +149,7 @@ headers = {
     "Content-Type": "application/json"
 }
 
-# 文本生成
+# Text generation
 response = requests.post(
     f"{BASE_URL}/api/generate",
     headers=headers,
@@ -163,7 +163,7 @@ response = requests.post(
 print(response.json())
 ```
 
-### JavaScript/Node.js示例
+### JavaScript/Node.js Example
 
 ```javascript
 const axios = require('axios');
@@ -176,7 +176,7 @@ const headers = {
   'Content-Type': 'application/json'
 };
 
-// 聊天补全
+// Chat completion
 axios.post(`${BASE_URL}/api/chat`, {
   model: 'phi-4-reasoning',
   messages: [
@@ -187,16 +187,16 @@ axios.post(`${BASE_URL}/api/chat`, {
   .catch(error => console.error(error));
 ```
 
-## Token管理
+## Token Management
 
-### 列出所有Token
+### List all tokens
 
 ```bash
 curl http://localhost:3000/api/v1/tokens \
   -H "Cookie: session_id=YOUR_SESSION_ID"
 ```
 
-### 停用Token
+### Deactivate a token
 
 ```bash
 curl -X PATCH http://localhost:3000/api/v1/tokens/1 \
@@ -205,106 +205,106 @@ curl -X PATCH http://localhost:3000/api/v1/tokens/1 \
   -d '{"is_active": false}'
 ```
 
-### 删除Token
+### Delete a token
 
 ```bash
 curl -X DELETE http://localhost:3000/api/v1/tokens/1 \
   -H "Cookie: session_id=YOUR_SESSION_ID"
 ```
 
-## 错误处理
+## Error Handling
 
-### 常见错误
+### Common Errors
 
-**401 Unauthorized - 缺少Token**
+**401 Unauthorized - Missing token**
 ```json
 {
   "detail": "Missing authorization header. Use: Authorization: Bearer <token>"
 }
 ```
-解决：添加Authorization header
+Solution: add the Authorization header
 
-**401 Unauthorized - Token无效**
+**401 Unauthorized - Invalid token**
 ```json
 {
   "detail": "Invalid or expired token"
 }
 ```
-解决：检查Token是否正确，或创建新Token
+Solution: check that the token is correct, or create a new token
 
-**401 Unauthorized - Token过期**
+**401 Unauthorized - Expired token**
 ```json
 {
   "detail": "Invalid or expired token"
 }
 ```
-解决：创建新Token
+Solution: create a new token
 
-**403 Forbidden - 无权限**
+**403 Forbidden - No permission**
 ```json
 {
   "detail": "User not active"
 }
 ```
-解决：联系管理员激活账户
+Solution: contact an administrator to activate the account
 
-## 安全最佳实践
+## Security Best Practices
 
-### 1. Token安全
+### 1. Token security
 
 ✅ **DO:**
-- 将Token存储在环境变量中
-- 使用HTTPS（生产环境）
-- 定期轮换Token
-- 为每个应用创建独立Token
-- 设置合理的过期时间
+- Store tokens in environment variables
+- Use HTTPS (in production)
+- Rotate tokens regularly
+- Create a separate token for each application
+- Set a reasonable expiration time
 
 ❌ **DON'T:**
-- 不要在代码中硬编码Token
-- 不要在Git中提交Token
-- 不要在URL中传递Token
-- 不要共享Token
+- Don't hard-code tokens in code
+- Don't commit tokens to Git
+- Don't pass tokens in URLs
+- Don't share tokens
 
-### 2. llama.cpp API Key安全
+### 2. llama.cpp API Key security
 
 ✅ **DO:**
-- 使用强随机密钥
-- 只在配置文件中存储
-- 不要对外暴露
-- 定期更换（需要重启服务）
+- Use a strong random key
+- Store it only in the configuration file
+- Don't expose it externally
+- Change it regularly (requires a service restart)
 
 ❌ **DON'T:**
-- 不要使用简单密码
-- 不要在日志中打印
-- 不要提交到版本控制
+- Don't use a simple password
+- Don't print it in logs
+- Don't commit it to version control
 
-### 3. 网络安全
+### 3. Network security
 
 ✅ **DO:**
-- llama-server只监听127.0.0.1
-- 使用防火墙限制访问
-- 考虑使用反向代理（Nginx/Caddy）
-- 启用HTTPS
+- Have llama-server listen on 127.0.0.1 only
+- Restrict access with a firewall
+- Consider using a reverse proxy (Nginx/Caddy)
+- Enable HTTPS
 
-## 与Ollama的兼容性
+## Compatibility with Ollama
 
-### 相同点
+### Similarities
 
-- ✅ API端点兼容（/api/generate, /api/chat等）
-- ✅ 请求/响应格式兼容
-- ✅ 可以使用Ollama客户端库
+- ✅ API endpoints are compatible (/api/generate, /api/chat, etc.)
+- ✅ Request/response formats are compatible
+- ✅ Ollama client libraries can be used
 
-### 不同点
+### Differences
 
-- ⚠️ **需要Token认证**: Ollama默认无认证，LlamaController要求Token
-- ⚠️ **Authorization Header**: 必须添加 `Authorization: Bearer llc_xxx`
+- ⚠️ **Token authentication required**: Ollama has no authentication by default, while LlamaController requires a token
+- ⚠️ **Authorization Header**: you must add `Authorization: Bearer llc_xxx`
 
-### 适配Ollama客户端
+### Adapting Ollama clients
 
-大多数Ollama客户端支持设置headers：
+Most Ollama clients support setting headers:
 
 ```python
-# Python ollama库
+# Python ollama library
 import ollama
 
 client = ollama.Client(
@@ -318,18 +318,18 @@ response = client.generate(
 )
 ```
 
-## 监控和审计
+## Monitoring and Auditing
 
-### 查看Token使用情况
+### View token usage
 
-Token的`last_used_at`字段会自动更新：
+A token's `last_used_at` field is updated automatically:
 
 ```bash
 curl http://localhost:3000/api/v1/tokens \
   -H "Cookie: session_id=YOUR_SESSION_ID"
 ```
 
-响应示例：
+Example response:
 ```json
 {
   "tokens": [
@@ -346,70 +346,70 @@ curl http://localhost:3000/api/v1/tokens \
 }
 ```
 
-### 审计日志
+### Audit logs
 
-所有API调用都会记录到审计日志（如果启用）。
+All API calls are recorded in the audit log (if enabled).
 
-## 故障排除
+## Troubleshooting
 
-### Token无法使用
+### Token does not work
 
-1. 检查Token格式：应以`llc_`开头
-2. 检查Token是否激活：`is_active: true`
-3. 检查Token是否过期：`expires_at`
-4. 检查用户是否激活：联系管理员
+1. Check the token format: it should start with `llc_`
+2. Check that the token is active: `is_active: true`
+3. Check whether the token has expired: `expires_at`
+4. Check that the user is active: contact an administrator
 
-### llama-server连接失败
+### Cannot connect to llama-server
 
-1. 检查llama-server是否运行
-2. 检查端口是否正确（默认8080）
-3. 如果启用了API key，检查配置是否正确
+1. Check that llama-server is running
+2. Check that the port is correct (default 8080)
+3. If an API key is enabled, check that the configuration is correct
 
-### 权限错误
+### Permission errors
 
-- Web UI需要session cookie；API也接受 `X-Session-ID` 请求头传递session（优先于Cookie，其次才是Bearer token）
-- API调用通常使用Bearer token
-- 角色：`user`、`admin`、`root`。`root` 包含 `admin` 的全部权限，并且是唯一可以管理计划关闭窗口（`/api/v1/windows`、`/windows` 页面）的角色；只有 root 可以修改或删除 root 用户（否则返回403）
+- The Web UI requires a session cookie; the API also accepts the session via the `X-Session-ID` request header (it takes precedence over the cookie, and the Bearer token is checked last)
+- API calls usually use a Bearer token
+- Roles: `user`, `admin`, `root`. `root` includes all `admin` permissions and is the only role that can manage scheduled shutdown windows (`/api/v1/windows`, the `/windows` page); only root can modify or delete a root user (otherwise 403 is returned)
 
-### 登录锁定
+### Login lockout
 
-连续登录失败达到 `max_login_attempts` 次后，账户会被锁定 `lockout_duration` 秒；锁定过期后失败计数重新开始。会话有效期为 `session_timeout` 秒。这三项均在 `config/auth-config.yaml` 的 `authentication` 部分配置（未加载配置时默认值为 3600 / 5 / 300）。
+After `max_login_attempts` consecutive failed logins, the account is locked for `lockout_duration` seconds; once the lockout expires, the failure count starts over. A session is valid for `session_timeout` seconds. All three settings are configured in the `authentication` section of `config/auth-config.yaml` (defaults when no config is loaded are 3600 / 5 / 300).
 
-### Token创建限制
+### Token creation limits
 
-- Token名称不能为空白，Web UI中最长100个字符
-- 自定义Token值长度必须为 8-256 个字符；留空则自动生成43字符的安全Token
-- 新建的Token只在创建后显示一次（Web UI提供"Copy"按钮）；列表中的时间按浏览器本地时区显示，悬停可查看UTC时间
+- A token name cannot be blank, and is at most 100 characters in the Web UI
+- A custom token value must be 8-256 characters long; if left empty, a secure 43-character token is generated automatically
+- A newly created token is shown only once after creation (the Web UI provides a "Copy" button); times in the list are shown in the browser's local time zone, and hovering shows the UTC time
 
-## 总结
+## Summary
 
-### Token验证流程
+### Token validation flow
 
-1. 用户在Web UI创建Token（`llc_xxx`）
-2. 客户端应用使用Token调用API
-3. LlamaController验证Token
-4. 验证通过后，代理请求到llama-server
-5. 如果llama-server启用了API key，自动添加内部key
-6. 返回结果给客户端
+1. The user creates a token (`llc_xxx`) in the Web UI
+2. The client application calls the API with the token
+3. LlamaController validates the token
+4. Once validated, the request is proxied to llama-server
+5. If llama-server has an API key enabled, the internal key is added automatically
+6. The result is returned to the client
 
-### 双层认证
+### Two-layer authentication
 
 ```
-外层：用户Token (llc_xxx)
-  ├─ 多用户支持
-  ├─ 可追踪使用
-  ├─ 可独立撤销
-  └─ 灵活的权限控制
+Outer layer: user token (llc_xxx)
+  ├─ Multi-user support
+  ├─ Usage can be tracked
+  ├─ Can be revoked independently
+  └─ Flexible permission control
 
-内层：llama.cpp API Key (可选)
-  ├─ 内部通信保护
-  ├─ 固定key
-  ├─ 需重启更改
-  └─ 额外安全层
+Inner layer: llama.cpp API Key (optional)
+  ├─ Protects internal communication
+  ├─ Fixed key
+  ├─ Requires a restart to change
+  └─ Extra security layer
 ```
 
 ---
 
-**文档版本**: 1.0  
-**创建日期**: 2025-11-12  
-**更新日期**: 2025-11-12
+**Document version**: 1.0  
+**Created**: 2025-11-12  
+**Updated**: 2025-11-12

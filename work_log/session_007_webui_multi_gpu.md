@@ -1,27 +1,27 @@
-# LlamaController 实施日志 - Session 007: Web UI 多GPU支持
+# LlamaController Implementation Log - Session 007: Web UI Multi-GPU Support
 
-## 日期
+## Date
 2025-11-12
 
-## 目标
-为Web UI添加多GPU选择功能，允许用户在仪表板中选择GPU 0、GPU 1或两个GPU来加载模型
+## Goal
+Add multi-GPU selection to the Web UI, allowing users to choose GPU 0, GPU 1, or both GPUs to load a model from the dashboard
 
-## 已完成工作 ✅
+## Completed Work ✅
 
-### 1. 模板更新
+### 1. Template Updates
 
-#### `partials/model_list.html` - GPU选择界面
-**实现方案**: Toggle按钮组（设计文档方案B）
+#### `partials/model_list.html` - GPU Selection UI
+**Approach**: Toggle button group (Option B in the design document)
 
-**主要特性**:
-- 使用Alpine.js实现动态GPU选择
-- 两个Toggle按钮: GPU 0 和 GPU 1
-- 可以选择单个GPU或两个GPU
-- 实时显示已选择的GPU列表
-- 提交按钮在未选择GPU时自动禁用
-- GPU ID通过逗号分隔字符串传递 ("0", "1", "0,1")
+**Key features**:
+- Uses Alpine.js for dynamic GPU selection
+- Two toggle buttons: GPU 0 and GPU 1
+- Either a single GPU or both GPUs can be selected
+- Shows the list of selected GPUs in real time
+- Submit button is automatically disabled when no GPU is selected
+- GPU IDs are passed as a comma-separated string ("0", "1", "0,1")
 
-**技术实现**:
+**Implementation**:
 ```html
 <form x-data="{ selectedGpus: [] }">
     <!-- GPU 0 Toggle -->
@@ -34,107 +34,107 @@
     <input type="hidden" name="gpu_id" x-model="selectedGpus.join(',')">
     
     <!-- Submit button disabled if no GPU selected -->
-    <button :disabled="selectedGpus.length === 0" ...>加载模型</button>
+    <button :disabled="selectedGpus.length === 0" ...>Load Model</button>
 </form>
 ```
 
-#### `partials/dashboard_content.html` - GPU状态显示
-**更新内容**:
-- 显示两个GPU的独立状态卡片
-- 每个GPU卡片显示:
-  - GPU编号 (GPU 0 / GPU 1)
-  - 状态标签 (运行中 / 空闲)
-  - 已加载的模型名称和端口
-  - 卸载按钮（如果有模型加载）
-- 支持多GPU模式显示 (GPU 0,1)
-- 使用响应式网格布局 (md:grid-cols-2)
+#### `partials/dashboard_content.html` - GPU Status Display
+**Updates**:
+- Shows a separate status card for each of the two GPUs
+- Each GPU card shows:
+  - GPU number (GPU 0 / GPU 1)
+  - Status label (Running / Idle)
+  - Loaded model name and port
+  - Unload button (if a model is loaded)
+- Supports multi-GPU mode display (GPU 0,1)
+- Uses a responsive grid layout (md:grid-cols-2)
 
-**UI布局**:
+**UI layout**:
 ```
 ┌──────────────────────────────────────────┐
-│ GPU 状态                                  │
+│ GPU Status                               │
 ├──────────────────┬───────────────────────┤
 │ GPU 0            │ GPU 1                 │
-│ ● 运行中         │ ○ 空闲                │
-│ 模型: Phi-4      │ 无模型加载             │
-│ 端口: 8081       │                       │
-│ [卸载模型]       │                       │
+│ ● Running        │ ○ Idle                │
+│ Model: Phi-4     │ No model loaded       │
+│ Port: 8081       │                       │
+│ [Unload Model]   │                       │
 └──────────────────┴───────────────────────┘
 ```
 
-### 2. Web路由更新
+### 2. Web Route Updates
 
-#### `web/routes.py` - 处理GPU参数
+#### `web/routes.py` - GPU Parameter Handling
 
-**更新的路由函数**:
+**Updated route functions**:
 
 1. **`dashboard()`**:
-   - 添加 `gpu_statuses = await lifecycle_manager.get_all_gpu_statuses()`
-   - 将GPU状态传递给模板
+   - Added `gpu_statuses = await lifecycle_manager.get_all_gpu_statuses()`
+   - Passes GPU statuses to the template
 
 2. **`load_model_ui()`**:
-   - 添加 `gpu_id: str = Form("0")` 参数
-   - 调用 `lifecycle_manager.load_model(model_id, gpu_id)`
-   - 获取并传递GPU状态到模板
-   - 更新成功/错误消息格式
+   - Added `gpu_id: str = Form("0")` parameter
+   - Calls `lifecycle_manager.load_model(model_id, gpu_id)`
+   - Fetches GPU statuses and passes them to the template
+   - Updated success/error message format
 
 3. **`unload_model_ui()`**:
-   - 添加 `gpu_id: str = Form(...)` 参数（必需）
-   - 调用 `lifecycle_manager.unload_model(gpu_id)`
-   - 获取并传递GPU状态到模板
-   - 显示卸载的具体GPU编号
+   - Added `gpu_id: str = Form(...)` parameter (required)
+   - Calls `lifecycle_manager.unload_model(gpu_id)`
+   - Fetches GPU statuses and passes them to the template
+   - Shows the specific GPU number that was unloaded
 
-**参数处理**:
+**Parameter handling**:
 ```python
-# 从表单接收逗号分隔的GPU ID
-gpu_id: str = Form("0")  # "0", "1", 或 "0,1"
+# Receive comma-separated GPU IDs from the form
+gpu_id: str = Form("0")  # "0", "1", or "0,1"
 
-# 直接传递给生命周期管理器
+# Pass directly to the lifecycle manager
 await lifecycle_manager.load_model(model_id, gpu_id)
 ```
 
-## 技术特性
+## Technical Features
 
-### UI框架集成
-- **Alpine.js**: 客户端状态管理（GPU选择）
-- **HTMX**: 动态更新（表单提交）
-- **Tailwind CSS**: 响应式样式
-- **Jinja2**: 服务器端模板
+### UI Framework Integration
+- **Alpine.js**: Client-side state management (GPU selection)
+- **HTMX**: Dynamic updates (form submission)
+- **Tailwind CSS**: Responsive styling
+- **Jinja2**: Server-side templates
 
-### 用户体验
-✅ **直观的GPU选择**: Toggle按钮清晰显示选择状态  
-✅ **实时反馈**: 显示当前选择的GPU  
-✅ **防止错误**: 未选择GPU时禁用提交按钮  
-✅ **状态可见**: 每个GPU的运行状态一目了然  
-✅ **独立控制**: 可以独立卸载每个GPU上的模型
+### User Experience
+✅ **Intuitive GPU selection**: Toggle buttons clearly show selection state  
+✅ **Real-time feedback**: Shows the currently selected GPUs  
+✅ **Error prevention**: Submit button is disabled when no GPU is selected  
+✅ **Visible status**: Each GPU's running state is clear at a glance  
+✅ **Independent control**: Models on each GPU can be unloaded independently
 
-### 移动端适配
-- 响应式网格布局自动调整
-- 小屏幕下GPU卡片垂直堆叠
-- Toggle按钮适合触摸操作
+### Mobile Adaptation
+- Responsive grid layout adjusts automatically
+- GPU cards stack vertically on small screens
+- Toggle buttons are touch-friendly
 
-## 文件清单
+## File List
 
-### 修改的文件
-1. `src/llamacontroller/web/templates/partials/model_list.html` - 添加GPU选择UI
-2. `src/llamacontroller/web/templates/partials/dashboard_content.html` - 更新GPU状态显示
-3. `src/llamacontroller/web/routes.py` - 更新路由处理GPU参数
+### Modified Files
+1. `src/llamacontroller/web/templates/partials/model_list.html` - Added GPU selection UI
+2. `src/llamacontroller/web/templates/partials/dashboard_content.html` - Updated GPU status display
+3. `src/llamacontroller/web/routes.py` - Updated routes to handle GPU parameters
 
-## 依赖关系
+## Dependencies
 
-### Web UI依赖的生命周期管理器方法
-这些方法需要在生命周期管理器中实现:
+### Lifecycle Manager Methods Required by the Web UI
+These methods must be implemented in the lifecycle manager:
 
 ```python
-# 需要实现的方法
+# Methods to implement
 await lifecycle_manager.load_model(model_id: str, gpu_id: str)
 await lifecycle_manager.unload_model(gpu_id: str)
 await lifecycle_manager.get_all_gpu_statuses() -> Dict[str, GpuInstanceStatus]
 ```
 
-### 预期的数据结构
+### Expected Data Structure
 ```python
-# gpu_statuses 字典格式
+# gpu_statuses dictionary format
 {
     "0": GpuInstanceStatus(
         gpu_id="0",
@@ -142,80 +142,80 @@ await lifecycle_manager.get_all_gpu_statuses() -> Dict[str, GpuInstanceStatus]
         port=8081,
         status="running"
     ),
-    "1": None,  # 空闲
-    "0,1": None  # 未使用多GPU模式
+    "1": None,  # Idle
+    "0,1": None  # Multi-GPU mode not in use
 }
 ```
 
-## 下一步
+## Next Steps
 
-### 立即需要完成
-1. **生命周期管理器重构** (高优先级):
-   - 实现 `load_model(model_id, gpu_id)` 支持GPU参数
-   - 实现 `unload_model(gpu_id)` 从特定GPU卸载
-   - 实现 `get_all_gpu_statuses()` 返回所有GPU状态
-   - 重构为多实例架构（每个GPU独立的adapter）
+### Immediate Priorities
+1. **Lifecycle manager refactor** (high priority):
+   - Implement `load_model(model_id, gpu_id)` with GPU parameter support
+   - Implement `unload_model(gpu_id)` to unload from a specific GPU
+   - Implement `get_all_gpu_statuses()` to return all GPU statuses
+   - Refactor to a multi-instance architecture (a separate adapter per GPU)
 
-2. **API端点更新** (中优先级):
-   - 更新管理API以支持GPU参数
-   - 更新Ollama API路由到正确的GPU
+2. **API endpoint updates** (medium priority):
+   - Update the management API to support GPU parameters
+   - Update Ollama API routing to the correct GPU
 
-3. **测试** (中优先级):
-   - 测试GPU选择UI功能
-   - 测试GPU状态显示
-   - 测试多GPU同时加载不同模型
+3. **Testing** (medium priority):
+   - Test the GPU selection UI
+   - Test GPU status display
+   - Test loading different models on multiple GPUs simultaneously
 
-### 可选增强
-- 添加GPU内存使用监控
-- 显示GPU负载信息
-- 添加快捷按钮（预设GPU组合）
+### Optional Enhancements
+- Add GPU memory usage monitoring
+- Show GPU load information
+- Add shortcut buttons (preset GPU combinations)
 
-## 注意事项
+## Notes
 
-### Pylance 警告
-Web routes中有一些Pylance类型警告，但这些是已知问题：
-- `user.id` 类型警告 - 运行时正常工作
-- `adapter` 属性访问 - 在多GPU重构后会解决
+### Pylance Warnings
+There are some Pylance type warnings in the web routes, but these are known issues:
+- `user.id` type warning - works correctly at runtime
+- `adapter` attribute access - will be resolved after the multi-GPU refactor
 
-### 向后兼容
-- GPU ID默认值为 "0"，保持向后兼容
-- 旧的单GPU模式仍然可以正常工作
+### Backward Compatibility
+- The GPU ID defaults to "0", preserving backward compatibility
+- The old single-GPU mode still works
 
-## 技术亮点
+## Technical Highlights
 
-✅ **现代化UI**: 使用Alpine.js实现响应式交互  
-✅ **用户友好**: Toggle按钮直观易用  
-✅ **状态清晰**: 实时显示每个GPU的状态  
-✅ **错误预防**: 通过禁用按钮防止无效操作  
-✅ **灵活配置**: 支持任意GPU组合
+✅ **Modern UI**: Alpine.js provides responsive interaction  
+✅ **User-friendly**: Toggle buttons are intuitive and easy to use  
+✅ **Clear status**: Shows each GPU's status in real time  
+✅ **Error prevention**: Disabling the button prevents invalid operations  
+✅ **Flexible configuration**: Supports any GPU combination
 
-## 测试场景
+## Test Scenarios
 
-### 需要测试的场景
-1. ✅ GPU 0单独加载模型
-2. ✅ GPU 1单独加载模型
-3. ✅ 两个GPU同时加载模型 (0,1)
-4. ✅ 同时在GPU 0和GPU 1上加载不同模型
-5. ✅ 从特定GPU卸载模型
-6. ✅ GPU状态正确显示
-7. ✅ 错误处理（GPU冲突等）
+### Scenarios to Test
+1. ✅ Load a model on GPU 0 alone
+2. ✅ Load a model on GPU 1 alone
+3. ✅ Load a model on both GPUs (0,1)
+4. ✅ Load different models on GPU 0 and GPU 1 simultaneously
+5. ✅ Unload a model from a specific GPU
+6. ✅ GPU status displays correctly
+7. ✅ Error handling (GPU conflicts, etc.)
 
-## 当前进度
+## Current Progress
 
-**Web UI多GPU支持**: 100% ✅
+**Web UI multi-GPU support**: 100% ✅
 
-### 整体多GPU功能进度
-- ✅ 配置模型 (100%)
-- ✅ 适配器GPU参数 (100%)
+### Overall Multi-GPU Progress
+- ✅ Configuration models (100%)
+- ✅ Adapter GPU parameters (100%)
 - ✅ Web UI (100%)
-- ⏳ 生命周期管理器 (0%)
-- ⏳ API端点 (0%)
-- ⏳ 测试 (0%)
+- ⏳ Lifecycle manager (0%)
+- ⏳ API endpoints (0%)
+- ⏳ Tests (0%)
 
-**总体进度**: ~40%
+**Overall progress**: ~40%
 
 ---
 
-**会话时间**: 2025-11-12 22:01 - 22:04  
-**主要成果**: 完成Web UI的多GPU支持界面和路由  
-**下一步**: 重构生命周期管理器以支持多GPU实例
+**Session time**: 2025-11-12 22:01 - 22:04  
+**Key achievement**: Completed the multi-GPU Web UI and routes  
+**Next step**: Refactor the lifecycle manager to support multi-GPU instances
