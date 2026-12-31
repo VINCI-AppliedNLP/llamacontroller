@@ -54,6 +54,14 @@ class CreateTokenRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=100, description="Token name")
     expires_days: Optional[int] = Field(None, gt=0, le=365, description="Expiry days (1-365)")
 
+    @validator('name')
+    def strip_name(cls, v):
+        """Reject blank names"""
+        v = v.strip()
+        if not v:
+            raise ValueError("Token name must not be blank")
+        return v
+
 class UpdateTokenRequest(BaseModel):
     """Update token request"""
     is_active: bool = Field(..., description="Is active")

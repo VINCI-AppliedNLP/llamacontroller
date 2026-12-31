@@ -40,8 +40,12 @@ class User(Base):
         return datetime.utcnow() < self.locked_until
     
     def is_admin(self) -> bool:
-        """Check if user is admin"""
-        return self.role == "admin"
+        """Check if user has admin privileges (root is a superset of admin)"""
+        return self.role in ("admin", "root")
+
+    def is_root(self) -> bool:
+        """Check if user is root (the only role allowed to manage schedules)"""
+        return self.role == "root"
 
 
 class APIToken(Base):

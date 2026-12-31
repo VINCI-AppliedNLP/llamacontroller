@@ -173,20 +173,22 @@ async def get_optional_user_from_session(
 
 async def get_current_user_optional(
     session_id: Optional[str] = Cookie(None, alias="session_id"),
+    x_session_id: Optional[str] = Header(None, alias="X-Session-ID"),
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     auth: AuthService = Depends(get_auth_service)
 ) -> Optional[User]:
     """
     Get current user (optional, supports session and token)
     
-    Prioritize session Cookie, then Bearer Token
+    Prioritize session (X-Session-ID header, then Cookie), then Bearer Token
     
     Returns:
         User if authenticated, otherwise None
     """
     # Try session first
-    if session_id is not None:
-        user = auth.verify_session(session_id)
+    final_session_id = x_session_id if x_session_id else session_id
+    if final_session_id is not None:
+        user = auth.verify_session(final_session_id)
         if user is not None:
             return user
     
@@ -200,18 +202,19 @@ async def get_current_user_optional(
 
 async def get_current_user(
     session_id: Optional[str] = Cookie(None, alias="session_id"),
+    x_session_id: Optional[str] = Header(None, alias="X-Session-ID"),
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     auth: AuthService = Depends(get_auth_service)
 ) -> User:
     """
     Get current user (required, supports session and token)
     
-    Prioritize session Cookie, then Bearer Token
+    Prioritize session (X-Session-ID header, then Cookie), then Bearer Token
     
     Raises:
         HTTPException: If not authenticated
     """
-    user = await get_current_user_optional(session_id, credentials, auth)
+    user = await get_current_user_optional(session_id, x_session_id, credentials, auth)
     
     if user is None:
         raise HTTPException(
@@ -236,6 +239,23 @@ async def require_admin(
             detail="Admin privileges required"
         )
     
+    return current_user
+
+async def require_root(
+    current_user: User = Depends(get_current_user)
+) -> User:
+    """
+    Require root privileges (schedule configuration)
+
+    Raises:
+        HTTPException: If user is not root
+    """
+    if not current_user.is_root():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Root privileges required"
+        )
+
     return current_user
 
 async def get_current_session(

@@ -126,6 +126,12 @@ async def update_user(
             detail="用户不存在"
         )
     
+    if user.is_root() and not current_user.is_root():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only root can modify a root user"
+        )
+
     # 防止管理员禁用自己
     if user.id == current_user.id and user_req.is_active is False:
         raise HTTPException(
@@ -194,6 +200,12 @@ async def delete_user(
             detail="用户不存在"
         )
     
+    if user.is_root() and not current_user.is_root():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only root can delete a root user"
+        )
+
     # 防止管理员删除自己
     if user.id == current_user.id:
         raise HTTPException(

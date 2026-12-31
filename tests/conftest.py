@@ -231,6 +231,11 @@ def admin_user(db_session):
 
 
 @pytest.fixture
+def root_user(db_session):
+    return crud.create_user(db_session, "root-test", "x", role="root")
+
+
+@pytest.fixture
 def non_admin_user(db_session):
     return crud.create_user(db_session, "user-test", "x", role="user")
 

@@ -86,7 +86,9 @@ def sync_users_from_config(db: Session, auth_config) -> dict:
     
     return stats
 
-def increment_failed_login(db: Session, user: User, lockout_duration: int = 300) -> User:
+def increment_failed_login(
+    db: Session, user: User, lockout_duration: int = 300, max_attempts: int = 5
+) -> User:
     """
     Increment failed login count
     
@@ -94,11 +96,12 @@ def increment_failed_login(db: Session, user: User, lockout_duration: int = 300)
         db: Database session
         user: User object
         lockout_duration: Lockout duration in seconds, default 5 minutes
+        max_attempts: Failed attempts that trigger the lockout
     """
     user.failed_login_attempts += 1
     
-    # Lock account if failed attempts reach 5
-    if user.failed_login_attempts >= 5:
+    # Lock account once failed attempts reach the limit
+    if user.failed_login_attempts >= max_attempts:
         user.locked_until = datetime.utcnow() + timedelta(seconds=lockout_duration)
     
     db.commit()
@@ -228,6 +231,11 @@ def verify_api_token(db: Session, raw_token: str) -> Optional[APIToken]:
     
     # Check if valid
     if not token.is_valid():
+        return None
+    
+    # Disabled users' tokens must not look "used"
+    owner = get_user_by_id(db, token.user_id)
+    if owner is None or not owner.is_active:
         return None
     
     # Update last used time

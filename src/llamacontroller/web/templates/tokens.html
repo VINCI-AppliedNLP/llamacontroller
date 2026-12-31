@@ -10,12 +10,12 @@
     <div class="bg-white shadow sm:rounded-lg mb-6">
         <div class="px-4 py-5 sm:p-6">
 <h3 class="text-lg font-medium text-gray-900 mb-4">Create New Token</h3>
-            <form hx-post="/tokens/create" hx-target="#token-list" class="space-y-4">
+            <form id="create-token-form" hx-post="/tokens/create" hx-target="#token-list" class="space-y-4">
                 <div>
 <label class="block text-sm font-medium text-gray-700">Token Name</label>
                     <input type="text" name="token_name" required 
                            class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm" 
-placeholder="e.g.: My App Token">
+placeholder="e.g.: My App Token" maxlength="100">
                 </div>
                 
                 <div>
@@ -33,7 +33,7 @@ Generate
                         </button>
                     </div>
                     <p class="mt-1 text-sm text-gray-500">
-Leave blank to auto-generate a 43-character secure token. Custom values may be shorter but less secure.
+Leave blank to auto-generate a 43-character secure token. Custom values must be 8-256 characters; longer random values are more secure.
                     </p>
                 </div>
                 
@@ -66,6 +66,43 @@ document.getElementById('generate-token-btn').addEventListener('click', function
         .replace(/\//g, '_')
         .replace(/=/g, '');
     document.getElementById('token_value').value = token;
+});
+
+function localizeTimes(root) {
+    root.querySelectorAll('time.local-time').forEach(function(el) {
+        const d = new Date(el.getAttribute('datetime'));
+        if (isNaN(d)) return;
+        const p = function(n) { return String(n).padStart(2, '0'); };
+        el.textContent = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
+            ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+        el.title = d.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+    });
+}
+localizeTimes(document);
+
+document.body.addEventListener('htmx:afterSwap', function(evt) {
+    if (evt.detail.target.id !== 'token-list') return;
+    localizeTimes(evt.detail.target);
+    if (document.getElementById('new-token-value')) {
+        document.getElementById('create-token-form').reset();
+    }
+});
+
+document.getElementById('token-list').addEventListener('click', function(evt) {
+    if (evt.target.id !== 'copy-token-btn') return;
+    const input = document.getElementById('new-token-value');
+    const btn = evt.target;
+    const done = function() {
+        btn.textContent = 'Copied!';
+        setTimeout(function() { btn.textContent = 'Copy'; }, 2000);
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(input.value).then(done);
+    } else {
+        input.select();
+        document.execCommand('copy');
+        done();
+    }
 });
 </script>
 {% endblock %}

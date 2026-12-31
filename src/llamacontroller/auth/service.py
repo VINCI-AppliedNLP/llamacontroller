@@ -11,19 +11,55 @@ from llamacontroller.db.models import User, APIToken
 from llamacontroller.auth.utils import hash_password, verify_password
 from llamacontroller.models.auth import LoginResponse, UserResponse, SessionInfo
 
+def _load_auth_settings() -> dict:
+    """Read session/lockout settings from the loaded auth config, if any."""
+    from llamacontroller.api import dependencies
+
+    manager = dependencies._config_manager
+    config = getattr(manager, "_config", None)
+    if config is None:
+        return {}
+    auth = config.auth
+    return {
+        "session_timeout": auth.session_timeout,
+        "max_login_attempts": auth.max_login_attempts,
+        "lockout_duration": auth.lockout_duration,
+    }
+
+
 class AuthService:
     """Authentication service class"""
     
-    def __init__(self, db: Session, session_timeout: int = 3600):
+    def __init__(
+        self,
+        db: Session,
+        session_timeout: Optional[int] = None,
+        max_login_attempts: Optional[int] = None,
+        lockout_duration: Optional[int] = None,
+    ):
         """
         Initialize authentication service
         
+        Unset settings come from the loaded auth-config (authentication section),
+        falling back to built-in defaults when configuration is not loaded.
+        
         Args:
             db: Database session
-            session_timeout: Session timeout in seconds, default 1 hour
+            session_timeout: Session timeout in seconds
+            max_login_attempts: Failed attempts before the account is locked
+            lockout_duration: Lockout duration in seconds
         """
+        settings = _load_auth_settings()
         self.db = db
-        self.session_timeout = session_timeout
+        self.session_timeout = (
+            session_timeout if session_timeout is not None else settings.get("session_timeout", 3600)
+        )
+        self.max_login_attempts = (
+            max_login_attempts if max_login_attempts is not None else settings.get("max_login_attempts", 5)
+        )
+        self.lockout_duration = (
+            lockout_duration if lockout_duration is not None else settings.get("lockout_duration", 300)
+        )
     
     def authenticate_user(
         self,
@@ -66,10 +102,19 @@ class AuthService:
         if user.is_locked():
             return False, f"Account is locked, please try again later", None
         
+        # An expired lockout starts a fresh failure count
+        if user.locked_until is not None:
+            crud.reset_failed_login(self.db, user)
+        
         # Verify password
         if not verify_password(password, user.password_hash):
             # Increment failure count
-            crud.increment_failed_login(self.db, user)
+            crud.increment_failed_login(
+                self.db,
+                user,
+                lockout_duration=self.lockout_duration,
+                max_attempts=self.max_login_attempts,
+            )
             return False, "Incorrect username or password", None
         
         # Authentication successful, reset failure count

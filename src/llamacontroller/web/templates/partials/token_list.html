@@ -1,3 +1,15 @@
+{% if message %}
+<div id="token-message" role="alert" class="mb-4 rounded-md p-4 text-sm {% if message_type == 'error' %}bg-red-50 text-red-800{% else %}bg-green-50 text-green-800{% endif %}">{{ message }}</div>
+{% endif %}
+{% if new_token %}
+<div class="mb-4 rounded-md border border-yellow-300 bg-yellow-50 p-4">
+    <p class="text-sm font-medium text-yellow-800 mb-2">Your new token (shown only once):</p>
+    <div class="flex">
+        <input type="text" id="new-token-value" readonly value="{{ new_token }}" class="flex-1 rounded-l-md border-gray-300 font-mono text-sm">
+        <button type="button" id="copy-token-btn" class="px-4 py-2 border border-l-0 border-gray-300 bg-gray-50 text-sm font-medium text-gray-700 hover:bg-gray-100 rounded-r-md">Copy</button>
+    </div>
+</div>
+{% endif %}
 <div class="bg-white shadow overflow-hidden sm:rounded-md">
     <ul class="divide-y divide-gray-200">
         {% for token in tokens %}
@@ -5,9 +17,9 @@
             <div class="flex items-center justify-between">
                 <div class="flex-1">
                     <p class="text-sm font-medium text-gray-900">{{ token.name }}</p>
-<p class="text-xs text-gray-500 mt-1">Created at: {{ token.created_at.strftime('%Y-%m-%d %H:%M') }}</p>
-{% if token.last_used_at %}<p class="text-xs text-gray-500">Last used: {{ token.last_used_at.strftime('%Y-%m-%d %H:%M') }}</p>{% endif %}
-{% if token.expires_at %}<p class="text-xs text-gray-500">Expires at: {{ token.expires_at.strftime('%Y-%m-%d %H:%M') }}</p>{% endif %}
+<p class="text-xs text-gray-500 mt-1">Created at: <time class="local-time" datetime="{{ token.created_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}">{{ token.created_at.strftime('%Y-%m-%d %H:%M') }} UTC</time></p>
+{% if token.last_used_at %}<p class="text-xs text-gray-500">Last used: <time class="local-time" datetime="{{ token.last_used_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}">{{ token.last_used_at.strftime('%Y-%m-%d %H:%M') }} UTC</time></p>{% endif %}
+{% if token.expires_at %}<p class="text-xs text-gray-500">Expires at: <time class="local-time" datetime="{{ token.expires_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}">{{ token.expires_at.strftime('%Y-%m-%d %H:%M') }} UTC</time>{% if token.is_expired() %} <span class="text-red-600 font-medium">(expired)</span>{% endif %}</p>{% endif %}
                 </div>
                 <div class="ml-4 flex items-center space-x-2">
                     {% if token.is_active %}
