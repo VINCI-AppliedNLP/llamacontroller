@@ -17,7 +17,6 @@ Conda env `llamacontroller` (via `environment.yml`, documented in SETUP.md) is N
 
 ```powershell
 & <python> -m pytest
-& <python> scripts/test_multi_gpu_unload.py
 ```
 
 ## Layout
@@ -44,7 +43,6 @@ Entry point alternatives: `llamacontroller` script or `python -m llamacontroller
 ## Verification
 
 - `<python> -m pytest` runs `tests/`; config (including coverage) lives only in `pyproject.toml [tool.pytest.ini_options]`. Tests are hermetic (generated config, in-memory DB, no server/GPU). README's test commands are stale.
-- `scripts/test_*.py` (e.g. `test_multi_gpu_unload.py`, `test_process_registry.py`) are manual asyncio smoke scripts, not pytest tests -- they init `ConfigManager()` + `ModelLifecycleManager` and print/assert. Run with the available python, e.g. `& <python> scripts/test_multi_gpu_unload.py`.
 - Lint/format/typecheck: `ruff check src/ tests/`, `black src/ tests/`, `mypy src/` (configs in pyproject.toml). Black/ruff target py38 even though the dev env runs 3.14.
 - No CI exists (README badge is stale). No pre-commit config.
 
