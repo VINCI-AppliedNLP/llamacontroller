@@ -8,7 +8,20 @@
 模拟的 nvidia-smi 命令脚本，用于在没有真实 NVIDIA GPU 的机器上测试。
 
 ### gpu_output.txt
-默认的 nvidia-smi 输出数据（两个 GPU，一个空闲，一个被占用）。
+默认的 nvidia-smi 输出数据（四个 48GB GPU，即 49152 MiB；GPU 1、3 有少量显存占用）。
+
+### mock_nvidia_smi.py（有状态模式，仅 Windows）
+设置 `MOCK_GPU_STATE_DIR` 后，`nvidia-smi.bat` 会在基础输出上叠加正在运行的模拟
+llama-server 占用的显存，并在进程表中列出它们，便于观察 WebUI 的反应。
+
+```powershell
+$env:MOCK_GPU_STATE_DIR = "$env:TEMP\mock_gpu"   # 启动应用前设置
+$env:MOCK_LLAMA_MEMORY_MB = "22528"              # 每个模型占用的显存 (MiB，默认 22528 = 22GB)
+```
+
+单个模型可在 `cli_params` 中设置 `mock-memory-mb: 30000`（仅限模拟服务器，真实的
+llama-server 不支持该参数）。多 GPU 加载时显存平均分配。进程退出（包括被强制结束）后
+显存自动释放。未设置 `MOCK_GPU_STATE_DIR` 时行为不变。
 
 ### scenarios/
 包含不同测试场景的数据文件：

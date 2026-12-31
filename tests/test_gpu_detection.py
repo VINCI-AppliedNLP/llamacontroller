@@ -4,6 +4,8 @@ GPU detection tests.
 Tests for GPU detection functionality including mock GPU support.
 """
 
+import json
+import os
 import sys
 import pytest
 from pathlib import Path
@@ -71,6 +73,28 @@ class TestMockGpuDetection:
         assert mock_dir.exists(), "Mock directory should exist"
         assert mock_nvidia_smi.exists(), "Mock nvidia-smi.bat should exist"
     
+    def test_stateful_mock_reports_live_server_memory(self, tmp_path, monkeypatch):
+        """Memory held by live fake servers is added on top; dead ones are ignored."""
+        mock_dir = Path(__file__).parent / "mock"
+        monkeypatch.syspath_prepend(str(mock_dir))
+        import mock_nvidia_smi
+
+        (tmp_path / "live.json").write_text(
+            json.dumps({"pid": os.getpid(), "gpus": {"0": 4000, "2": 4000}}))
+        (tmp_path / "dead.json").write_text(
+            json.dumps({"pid": 99999999, "gpus": {"0": 9000}}))
+        output = mock_nvidia_smi.render(
+            (mock_dir / "gpu_output.txt").read_text(encoding="utf-8"),
+            mock_nvidia_smi.read_allocations(tmp_path),
+        )
+
+        detector = GpuDetector()
+        used = {g.index: g.memory_used for g in detector.parse_gpu_info(output)}
+        assert used == {0: 4001, 1: 363, 2: 4003, 3: 163}
+        processes = detector.parse_gpu_processes(output)
+        assert [(p.gpu_index, p.pid, p.used_memory) for p in processes] == [
+            (0, os.getpid(), 4000), (2, os.getpid(), 4000)]
+
     def test_detection_with_config(self, config_dir):
         """Test GPU detection works with configuration."""
         config_manager = ConfigManager(config_dir=config_dir)

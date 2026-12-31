@@ -352,8 +352,9 @@ class GpuDetector:
             
             # Match process line
             # Format: |  0      -    -      12345      C   python.exe                                  256MiB |
+            # GI/CI are "N/A" outside MIG mode, and Type can be "C+G"
             process_match = re.match(
-                r'\|\s+(\d+)\s+[\-\d]+\s+[\-\d]+\s+(\d+)\s+\w+\s+(.+?)\s+(\d+)MiB',
+                r'\|\s+(\d+)\s+(?:N/A|[\-\d]+)\s+(?:N/A|[\-\d]+)\s+(\d+)\s+[\w+]+\s+(.+?)\s+(\d+)MiB',
                 line
             )
             
