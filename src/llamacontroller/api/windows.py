@@ -1,7 +1,7 @@
 """
 Time-window shutdown/reload management API.
 
-All endpoints are root-only (see docs/plans/SCHEDULED_MODEL_LIFECYCLE.md).
+All endpoints are root-only (see docs/plans/scheduled-model-lifecycle.md).
 """
 from datetime import datetime
 from typing import Optional

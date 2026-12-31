@@ -33,6 +33,39 @@ Data files for different test scenarios:
 - **mixed_status.txt** - Mixed state: GPU 0 idle, GPU 1 occupied
 - **single_gpu.txt** - Single-GPU scenario, showing multiple processes using it
 
+## Switching with `mock_mode` (Windows)
+
+`gpu_detection.mock_mode` in `config/llamacpp-config.yaml` selects what the controller runs.
+
+| `mock_mode` | llama-server | nvidia-smi |
+|-------------|--------------|------------|
+| `true` | `tests\mock\llama-server.bat` (`executable_path` is ignored) | `tests\mock\nvidia-smi.bat`, 4 GPUs |
+| `false` | `executable_path` | the one found on `PATH` |
+
+To exercise the `false` code path without a GPU, use the fakes under `scripts`. Set:
+
+```yaml
+llama_cpp:
+  executable_path: "scripts\\fake_llama_server\\llama-server.bat"
+  gpu_detection:
+    mock_mode: false
+```
+
+Then start the app from the project root:
+
+```powershell
+$env:PATH = "$PWD\scripts\fake_nvidia_smi;$env:PATH"   # 3 GPUs
+$env:MOCK_GPU_STATE_DIR = "$env:TEMP\mock_gpu"          # optional: show loaded-model memory
+python run.py
+```
+
+On a real GPU machine, set `executable_path` back to the real `llama-server.exe` and leave
+`scripts\fake_nvidia_smi` off `PATH`.
+
+Model files: `mock_mode: true` accepts `.gguf` paths that don't exist. `mock_mode: false` requires
+every path in `models-config.yaml` to exist, so without the real models point them at empty
+`.gguf` files.
+
 ## Usage
 
 ### Method 1: Temporarily add to PATH (recommended for testing)

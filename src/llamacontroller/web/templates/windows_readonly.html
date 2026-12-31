@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Schedules - LlamaController{% endblock %}
+{% block content %}
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <div class="mb-8">
+        <h1 class="text-3xl font-bold text-gray-900">Schedules</h1>
+        <p class="mt-2 text-gray-600">All loaded models are unloaded during a scheduled shutdown period and reloaded at the end. Times are server time.</p>
+    </div>
+
+    {% if active_windows %}
+    <div class="bg-yellow-50 border border-yellow-400 sm:rounded-lg mb-4">
+        <div class="px-4 py-4 border-b border-yellow-300">
+            <h3 class="font-medium text-yellow-900">In progress</h3>
+        </div>
+        <ul class="divide-y divide-yellow-300">
+            {% for w in active_windows %}
+            <li class="px-4 py-3">
+                <p class="text-sm font-medium text-gray-900">{{ w.name }}</p>
+                <p class="text-xs text-gray-600">{{ w.recurrence_label }} — {{ w.window_desc }}</p>
+                <p class="text-xs text-gray-600">Reloads at: {{ w.next_fire_at.strftime('%Y-%m-%d %H:%M') if w.next_fire_at else '—' }}</p>
+            </li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
+
+    <div class="bg-white shadow sm:rounded-lg">
+        <div class="px-4 py-4 border-b border-gray-200">
+            <h3 class="font-medium text-gray-900">Scheduled shutdown periods</h3>
+        </div>
+        <ul class="divide-y divide-gray-200">
+            {% for w in scheduled_windows %}
+            <li class="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <p class="text-sm font-medium text-gray-900">{{ w.name }}</p>
+                    <p class="text-xs text-gray-500">{{ w.recurrence_label }} — {{ w.window_desc }}</p>
+                </div>
+                <p class="text-sm text-gray-700">Next: {{ w.next_fire_at.strftime('%Y-%m-%d %H:%M') }}</p>
+            </li>
+            {% else %}
+            <li class="px-4 py-6 text-sm text-gray-500">No scheduled shutdown periods</li>
+            {% endfor %}
+        </ul>
+    </div>
+</div>
+{% endblock %}

@@ -215,10 +215,10 @@ llamacontroller/
 - [x] GPU refresh improvements tests (`scripts/test_gpu_refresh_improvements.py`)
 - [x] Mock GPU scenario tests (`tests/mock/scenarios/`)
 - [x] User documentation
-  - [x] QUICKSTART.md
-  - [x] API_TEST_REPORT.md
-  - [x] TOKEN_AUTHENTICATION_GUIDE.md
-  - [x] PARAMETER_CONFIGURATION.md
+  - [x] quickstart.md
+  - [x] api-test-report.md
+  - [x] token-authentication-guide.md
+  - [x] parameter-configuration.md
 - [ ] Multi-GPU documentation
 - [ ] Deployment guide
 - [ ] Performance tuning guide
@@ -226,9 +226,9 @@ llamacontroller/
 ## 📖 Documentation
 
 ### User Guides
-- [Quick Start Guide](docs/QUICKSTART.md) - Get started quickly
-- [Token Authentication](docs/TOKEN_AUTHENTICATION_GUIDE.md) - API token usage
-- [Parameter Configuration](docs/PARAMETER_CONFIGURATION.md) - Model parameters
+- [Quick Start Guide](docs/quickstart.md) - Get started quickly
+- [Token Authentication](docs/token-authentication-guide.md) - API token usage
+- [Parameter Configuration](docs/parameter-configuration.md) - Model parameters
 
 ### User Manual (English)
 - [Introduction](docs/user-manual-01-intro.md)
@@ -247,14 +247,14 @@ llamacontroller/
 - [Architecture](design/04-architecture.md)
 - [Implementation Guide](design/05-implementation-guide.md)
 - [Testing Best Practices](design/06-testing-best-practices.md)
-- [GPU Status Detection](docs/GPU_STATUS_DETECTION.md)
-- [GPU Refresh Improvements](docs/GPU_REFRESH_IMPROVEMENTS.md)
-- [GPU Mock Testing](docs/GPU_MOCK_TESTING.md)
-- [Air-Gap Fix](docs/AIR_GAP_FIX.md)
+- [GPU Status Detection](docs/gpu-status-detection.md)
+- [GPU Refresh Improvements](docs/gpu-refresh-improvements.md)
+- [GPU Mock Testing](docs/gpu-mock-testing.md)
+- [Air-Gap Fix](docs/air-gap-fix.md)
 
 ### Test Reports
-- [API Test Report](docs/API_TEST_REPORT.md)
-- [Authentication Test Report](docs/AUTH_TEST_REPORT.md)
+- [API Test Report](docs/api-test-report.md)
+- [Authentication Test Report](docs/auth-test-report.md)
 
 ## 🛠️ API Usage Examples
 

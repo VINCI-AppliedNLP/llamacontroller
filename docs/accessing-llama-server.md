@@ -227,8 +227,8 @@ curl http://localhost:3000/ | grep web_interface
 
 ## Related Documents
 
-- [API Test Report](./API_TEST_REPORT.md) - Complete API endpoint documentation
-- [Quick Start Guide](./QUICKSTART.md) - Project setup and configuration
+- [API Test Report](./api-test-report.md) - Complete API endpoint documentation
+- [Quick Start Guide](./quickstart.md) - Project setup and configuration
 - [Testing Guide](../TESTING.md) - Complete integration tests
 
 ---

@@ -12,6 +12,11 @@ This section lists common issues and solutions for LlamaController.
 - **Symptom:** Model does not load or status remains "stopped"
 - **Solution:** Verify model file path and GPU selection. Check available VRAM and compatibility.
 
+## Loading Disabled During a Scheduled Shutdown
+
+- **Symptom:** Load buttons are disabled, or loading/switching through the API returns `409`
+- **Solution:** A [scheduled shutdown](user-manual-06-web-ui.md#scheduled-shutdown-windows) is in progress. Wait for the countdown on the dashboard to finish, or ask the root user to cancel the active schedule.
+
 ## Port Conflicts
 
 - **Symptom:** Error about port already in use

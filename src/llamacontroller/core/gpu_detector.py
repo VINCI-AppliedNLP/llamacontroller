@@ -55,14 +55,16 @@ class GpuDetector:
     and determine their status based on memory usage.
     """
     
-    def __init__(self, memory_threshold_mb: int = 30):
+    def __init__(self, memory_threshold_mb: int = 30, mock_mode: bool = False):
         """
         Initialize GPU detector.
 
         Args:
             memory_threshold_mb: Memory threshold in MB to consider GPU occupied
+            mock_mode: Use the fake nvidia-smi in tests/mock instead of the real one
         """
         self.memory_threshold_mb = memory_threshold_mb
+        self.mock_mode = mock_mode
         self._gpu_model_mapping: Dict[Union[int, str], str] = {}
 
         logger.info(f"GPU Detector initialized: threshold={memory_threshold_mb}MB")
@@ -138,7 +140,7 @@ class GpuDetector:
             
             # On Windows, use cmd /c to set PATH and run nvidia-smi in the same subprocess
             if platform.system() == "Windows":
-                if mock_dir.exists() and (mock_dir / "nvidia-smi.bat").exists():
+                if self.mock_mode and (mock_dir / "nvidia-smi.bat").exists():
                     # Set PATH and run nvidia-smi in the same subprocess command
                     # This ensures the PATH change is effective for the nvidia-smi call
                     command = f'set "PATH={mock_dir};%PATH%" && nvidia-smi'

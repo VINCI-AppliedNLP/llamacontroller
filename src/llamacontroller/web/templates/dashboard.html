@@ -83,20 +83,33 @@
     // Start countdown on page load
     startCountdown();
 
-    // Shutdown window: live countdown, and reload the content when a window starts or ends
-    function updateBlackoutCountdown() {
-        const el = document.querySelector('[data-blackout-seconds]');
-        if (!el) {
-            return;
+    // Shutdown windows: live countdowns, and reload when a window starts, ends or changes
+    function updateShutdownCountdowns() {
+        document.querySelectorAll('[data-blackout-seconds], [data-shutdown-seconds]').forEach(function(el) {
+            if (!el.dataset.target) {
+                const seconds = el.dataset.blackoutSeconds || el.dataset.shutdownSeconds;
+                el.dataset.target = Date.now() + Number(seconds) * 1000;
+            }
+            const left = Math.max(0, Math.round((el.dataset.target - Date.now()) / 1000));
+            const days = Math.floor(left / 86400);
+            const hours = Math.floor((left % 86400) / 3600);
+            const mins = Math.floor((left % 3600) / 60).toString().padStart(2, '0');
+            const secs = (left % 60).toString().padStart(2, '0');
+            el.textContent = left > 0
+                ? (days ? days + 'd ' : '') + hours + ':' + mins + ':' + secs
+                : 'a few seconds…';
+        });
+    }
+
+    // Replaces only the card, so a schedule change does not discard the user's GPU selection
+    async function refreshNextShutdown() {
+        const response = await fetch('/dashboard/refresh', {headers: {'HX-Request': 'true'}});
+        const fresh = new DOMParser().parseFromString(await response.text(), 'text/html')
+            .getElementById('next-shutdown');
+        const card = document.getElementById('next-shutdown');
+        if (fresh && card) {
+            card.replaceWith(fresh);
         }
-        if (!el.dataset.target) {
-            el.dataset.target = Date.now() + Number(el.dataset.blackoutSeconds) * 1000;
-        }
-        const left = Math.max(0, Math.round((el.dataset.target - Date.now()) / 1000));
-        const hours = Math.floor(left / 3600);
-        const mins = Math.floor((left % 3600) / 60).toString().padStart(2, '0');
-        const secs = (left % 60).toString().padStart(2, '0');
-        el.textContent = left > 0 ? hours + ':' + mins + ':' + secs : 'a few seconds…';
     }
 
     async function checkBlackout() {
@@ -106,18 +119,22 @@
         }
         try {
             const response = await fetch('/dashboard/blackout');
-            const state = (await response.json()).state;
+            const {state, schedule} = await response.json();
+            const card = document.getElementById('next-shutdown');
             if (state !== null && state !== current.dataset.state) {
                 await htmx.ajax('GET', '/dashboard/refresh', {target: '#dashboard-content', swap: 'innerHTML'});
-                updateBlackoutCountdown();
+                updateShutdownCountdowns();
+            } else if (schedule !== null && card && schedule !== card.dataset.state) {
+                await refreshNextShutdown();
+                updateShutdownCountdowns();
             }
         } catch (e) {
             // server unreachable; try again on the next poll
         }
     }
 
-    updateBlackoutCountdown();
-    setInterval(updateBlackoutCountdown, 1000);
+    updateShutdownCountdowns();
+    setInterval(updateShutdownCountdowns, 1000);
     setInterval(checkBlackout, 5000);
     
     // Reset countdown when HTMX refresh completes

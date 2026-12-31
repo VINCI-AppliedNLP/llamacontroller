@@ -1,0 +1,111 @@
+models:
+  # Example 1: Using new flexible cli_params (RECOMMENDED)
+  - id: "DeepSeek-R1-Distill-32B"
+    name: "DeepSeek-R1-Distill-Qwen-32B"
+    path: "D:\\pretrained_models\\gguf_models\\DeepSeek-R1-Distill-Qwen-32B-Q8_0.gguf"
+    parameters:
+      cli_params:
+        # Use llama-serve's native parameter names
+        c: 20000              # Context size (-c or --ctx-size)
+        ngl: 65               # GPU layers (--ngl or --n-gpu-layers)
+        temp: 0.6             # Temperature
+        top-p: 0.95            # Top-p sampling
+        context-shift: null   # Boolean flag (use null for flags without values)        
+        alias: "DeepSeek-R1-Distill-Qwen-32B"
+    metadata:
+      description: "DeepSeek-R1 reasoning model with Q8 quantization"
+      parameter_count: "32B"
+      quantization: "Q8_0"
+      family: "DeepSeek"
+      capabilities: ["completion", "chat", "reasoning"]
+      
+  # Example 2: Old-style parameters (DEPRECATED but still supported)
+  - id: "qwen3-coder-30b"
+    name: "Qwen3-Coder-30B-A3B-Instruct-Q8"
+    path: "D:\\pretrained_models\\gguf_models\\Qwen3-Coder-30B-A3B-Instruct-Q8_0.gguf"
+    parameters:
+      c: 24000
+      ngl: 65
+      temp: 0.7
+      top-p: 0.8
+      top-k: 20
+      repeat-penalty: 1.05
+      context-shift: null   # Boolean flag (use null for flags without values)
+      
+      alias: "Qwen3-Coder-30B-A3B-Instruct-Q8"
+    metadata:
+      description: "Qwen3 Coder 30B specialized for code generation"
+      parameter_count: "30B"
+      quantization: "Q8_0"
+      family: "qwen"
+      capabilities: ["completion", "chat", "code"]
+      
+  - id: "medgemma-27b"
+    name: "medgemma-27b-text-it-Q8"
+    path: "D:\\pretrained_models\\gguf_models\\medgemma-27b-text-it-Q8_0.gguf"
+    parameters:
+      c: 100000
+      ngl: 65
+      temp: 0.2
+      top-p: 0.7
+      context-shift: null             
+      alias: "medgemma-27b-text-it-Q8"
+    metadata:
+      description: "MedGemma 27b text it"
+      parameter_count: "27B"
+      quantization: "Q8_0"
+      family: "gemma"
+      capabilities: ["completion", "chat"]      
+
+# Additional examples of cli_params usage:
+#
+# Example 3: Using short parameter names
+#   parameters:
+#     cli_params:
+#       c: 16384              # Same as --ctx-size
+#       ngl: 50               # Same as --n-gpu-layers
+#       t: 16                 # Same as --threads
+#       temp: 0.8
+#
+# Example 4: Boolean flags (no value needed)
+#   parameters:
+#     cli_params:
+#       context-shift: null   # Enables context shifting
+#       no-mmap: null         # Disable memory mapping
+#       embedding: null       # Enable embedding mode
+#
+# Example 5: List values (multiple values for same param)
+#   parameters:
+#     cli_params:
+#       lora: ["adapter1.bin", "adapter2.bin"]  # Multiple LoRA adapters
+#
+# Example 6: Mixed configuration
+#   parameters:
+#     cli_params:
+#       c: 32768
+#       ngl: 40
+#       temp: 0.7
+#       top-p: 0.95
+#       context-shift: null
+#       flash-attn: null
+#       mlock: null
+#
+# Common llama-serve parameters you can use in cli_params:
+#   c / ctx-size          - Context size
+#   n / predict           - Number of tokens to predict
+#   ngl / n-gpu-layers    - Number of GPU layers
+#   t / threads           - Number of threads
+#   temp                  - Sampling temperature (0.0-2.0)
+#   top-p                 - Top-p sampling (0.0-1.0)
+#   top-k                 - Top-k sampling
+#   repeat-penalty        - Repetition penalty
+#   context-shift         - Enable context shifting (boolean flag)
+#   no-mmap               - Disable memory mapping (boolean flag)
+#   mlock                 - Lock model in RAM (boolean flag)
+#   numa                  - NUMA support (boolean flag)
+#   embedding             - Embedding mode (boolean flag)
+#   flash-attn            - Flash attention (boolean flag)
+#   rope-freq-base        - RoPE frequency base
+#   rope-freq-scale       - RoPE frequency scale
+#   yarn-ext-factor       - YaRN extrapolation factor
+#   yarn-attn-factor      - YaRN attention factor

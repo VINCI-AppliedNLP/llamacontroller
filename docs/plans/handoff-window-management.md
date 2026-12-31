@@ -20,7 +20,7 @@ Editing a window's name, times or recurrence is out of scope.
   large set of uncommitted bug fixes and new mock/test files that this work
   builds on. A fresh worktree or clone would not have them. Do not revert them.
 - `AGENTS.md` has the repo rules. Its statement that `tests/mock/` is absent is stale.
-- Design doc: [SCHEDULED_MODEL_LIFECYCLE.md](./SCHEDULED_MODEL_LIFECYCLE.md).
+- Design doc: [scheduled-model-lifecycle.md](./scheduled-model-lifecycle.md).
   Update it with whatever behaviour you implement.
 
 ## What exists (all under `src/llamacontroller/`)

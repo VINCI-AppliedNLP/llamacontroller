@@ -74,7 +74,8 @@ class ModelLifecycleManager:
         # Initialize GPU detector
         gpu_config = config_manager.llama_cpp.gpu_detection
         self.gpu_detector = GpuDetector(
-            memory_threshold_mb=gpu_config.memory_threshold_mb
+            memory_threshold_mb=gpu_config.memory_threshold_mb,
+            mock_mode=gpu_config.mock_mode,
         )
         
         # Initialize process registry

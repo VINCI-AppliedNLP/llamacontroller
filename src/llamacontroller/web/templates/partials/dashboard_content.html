@@ -38,29 +38,36 @@
 </div>
 {% endif %}
 
-{% if upcoming_windows is defined and upcoming_windows is not none %}
-<div class="bg-white shadow sm:rounded-lg mb-4">
+<div id="next-shutdown" data-state="{{ schedule_state }}" class="bg-white shadow sm:rounded-lg mb-4">
     <div class="px-4 py-4 border-b border-gray-200 flex items-center justify-between">
-        <h3 class="text-lg font-medium text-gray-900">Upcoming Shutdown Periods</h3>
-        <a href="/windows" class="text-sm text-indigo-600 hover:underline">Manage</a>
+        <h3 class="text-lg font-medium text-gray-900">Next Scheduled Shutdown</h3>
+        <a href="/windows" class="text-sm text-indigo-600 hover:underline">{{ 'Manage' if can_manage_windows else 'View schedules' }}</a>
     </div>
-    {% if upcoming_windows|length == 0 %}
-    <div class="px-4 py-4 text-sm text-gray-500">No pending shutdown periods scheduled</div>
-    {% else %}
-    <ul class="divide-y divide-gray-200">
-        {% for w in upcoming_windows %}
-        <li class="px-4 py-3 flex items-center justify-between gap-2">
-            <div>
-                <p class="text-sm font-medium text-gray-900">{{ w.name }}</p>
-                <p class="text-xs text-gray-500">{{ w.recurrence_label }} — {{ w.window_desc }}</p>
-            </div>
-            <p class="text-sm text-gray-700 whitespace-nowrap">{{ w.next_fire_at.strftime('%Y-%m-%d %H:%M') if w.next_fire_at else '—' }}</p>
+    {% if next_shutdown %}
+    <div class="px-4 py-4 flex flex-wrap items-center justify-between gap-2">
+        <div>
+            <p class="text-sm font-medium text-gray-900">{{ next_shutdown.name }}</p>
+            <p class="text-xs text-gray-500">{{ next_shutdown.recurrence_label }} — {{ next_shutdown.window_desc }}</p>
+            <p class="text-xs text-gray-500">Starts at {{ next_shutdown.next_fire_at.strftime('%Y-%m-%d %H:%M') }} (server time)</p>
+        </div>
+        <p class="text-sm text-gray-500">Starts in
+            <span class="ml-1 text-2xl font-mono font-semibold text-gray-900" data-shutdown-seconds="{{ next_shutdown_seconds }}"></span>
+        </p>
+    </div>
+    {% if later_shutdowns %}
+    <ul class="border-t border-gray-200 divide-y divide-gray-200">
+        {% for w in later_shutdowns %}
+        <li class="px-4 py-2 flex items-center justify-between gap-2">
+            <p class="text-xs text-gray-500">Then: {{ w.name }} ({{ w.recurrence_label }} — {{ w.window_desc }})</p>
+            <p class="text-xs text-gray-500 whitespace-nowrap">{{ w.next_fire_at.strftime('%Y-%m-%d %H:%M') }}</p>
         </li>
         {% endfor %}
     </ul>
     {% endif %}
+    {% else %}
+    <div class="px-4 py-4 text-sm text-gray-500">No shutdown scheduled</div>
+    {% endif %}
 </div>
-{% endif %}
 
 <div id="model-status-container">
         <div class="bg-white shadow sm:rounded-lg">

@@ -8,7 +8,7 @@ realistic timing:
   * Loading: /health answers 503 "Loading model" for MOCK_LLAMA_LOAD_SECONDS
     (default 8), then 200 {"status": "ok"}.
   * Unloading: the controller terminates the .bat wrapper (cmd.exe). This
-    process notices its parent is gone, then keeps holding its port for
+    process notices it is gone, then keeps holding its port for
     MOCK_LLAMA_UNLOAD_SECONDS (default 5) before exiting, like a real
     server releasing VRAM and sockets slowly.
   * MOCK_LLAMA_FAIL=1: exit with an error after the load delay.
@@ -86,6 +86,60 @@ def process_alive(ppid: int) -> bool:
     except PermissionError:
         pass
     return True
+
+
+def _process_table() -> dict:
+    """Map pid -> (parent pid, exe name) for all Windows processes."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", wintypes.LONG),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", ctypes.c_char * 260),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.Process32First.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    kernel32.Process32Next.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    snapshot = kernel32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    entry = Entry(dwSize=ctypes.sizeof(Entry))
+    table = {}
+    found = kernel32.Process32First(snapshot, ctypes.byref(entry))
+    while found:
+        name = entry.szExeFile.decode(errors="replace").lower()
+        table[entry.th32ProcessID] = (entry.th32ParentProcessID, name)
+        found = kernel32.Process32Next(snapshot, ctypes.byref(entry))
+    kernel32.CloseHandle(snapshot)
+    return table
+
+
+def launcher_chain() -> list:
+    """
+    PIDs whose death means "unload": the parent, plus on Windows everything up to the
+    .bat's cmd.exe, because a venv python.exe is a launcher that outlives that cmd.exe.
+    """
+    parent = os.getppid()
+    if os.name != "nt":
+        return [parent]
+    table = _process_table()
+    chain, pid = [], parent
+    while pid in table and len(chain) < 4:
+        chain.append(pid)
+        pid, name = table[pid]
+        if name == "cmd.exe":
+            return chain
+    return [parent]
 
 
 def main() -> int:
@@ -485,9 +539,9 @@ def main() -> int:
         server.shutdown()
         return 1
 
-    ppid = os.getppid()
+    watched = launcher_chain()
     ready_logged = False
-    while process_alive(ppid):
+    while all(process_alive(pid) for pid in watched):
         if not ready_logged and is_ready():
             log("model loaded, server ready")
             ready_logged = True

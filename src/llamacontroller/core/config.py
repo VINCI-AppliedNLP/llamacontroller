@@ -39,6 +39,7 @@ class ConfigManager:
         """
         self.config_dir = Path(config_dir or "./config")
         self._config: Optional[AppConfig] = None
+        self._mock_mode = False
         
         if not self.config_dir.exists():
             raise ConfigError(f"Configuration directory not found: {self.config_dir}")
@@ -86,7 +87,9 @@ class ConfigManager:
         """
         try:
             data = self.load_yaml_file("llamacpp-config.yaml")
-            return LlamaCppConfig(**data.get("llama_cpp", {}))
+            config = LlamaCppConfig(**data.get("llama_cpp", {}))
+            self._mock_mode = config.gpu_detection.mock_mode
+            return config
         except ValueError as e:
             raise ConfigError(f"Invalid llama.cpp configuration: {e}")
     
@@ -102,7 +105,7 @@ class ConfigManager:
         """
         try:
             data = self.load_yaml_file("models-config.yaml")
-            return ModelsConfig(**data)
+            return ModelsConfig.model_validate(data, context={"mock_mode": self._mock_mode})
         except ValueError as e:
             raise ConfigError(f"Invalid models configuration: {e}")
     

@@ -3,7 +3,7 @@ Pydantic models for scheduled shutdown windows.
 
 A *window* is a time slot in which all currently loaded models are shut down
 at the start time and reloaded at the end time. See
-``docs/plans/SCHEDULED_MODEL_LIFECYCLE.md``.
+``docs/plans/scheduled-model-lifecycle.md``.
 """
 from __future__ import annotations
 

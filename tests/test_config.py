@@ -187,6 +187,32 @@ class TestAuthConfig:
 class TestConfigValidation:
     """Test configuration validation with invalid data."""
     
+    def test_mock_mode_selects_llama_server(self):
+        """mock_mode swaps in the fake server; otherwise executable_path must exist."""
+        missing = "no-such-dir/llama-server.exe"
+
+        mocked = LlamaCppConfig(executable_path=missing, gpu_detection={"mock_mode": True})
+        assert Path(mocked.executable_path).parts[-3:] == ("tests", "mock", "llama-server.bat")
+
+        with pytest.raises(ValueError, match="executable not found"):
+            LlamaCppConfig(executable_path=missing, gpu_detection={"mock_mode": False})
+
+    def test_mock_mode_allows_missing_model_files(self, config_dir):
+        """A missing model file is accepted only in mock mode."""
+        llama_file = Path(config_dir) / "llamacpp-config.yaml"
+        data = yaml.safe_load(llama_file.read_text())
+        models_file = Path(config_dir) / "models-config.yaml"
+        models_file.write_text(yaml.safe_dump(
+            {"models": [{"id": "m", "name": "m", "path": "no-such-dir/m.gguf"}]}
+        ))
+
+        with pytest.raises(ConfigError, match="Model file not found"):
+            ConfigManager(config_dir=config_dir).load_config()
+
+        data["llama_cpp"]["gpu_detection"] = {"mock_mode": True}
+        llama_file.write_text(yaml.safe_dump(data))
+        assert ConfigManager(config_dir=config_dir).load_config().models.get_model("m")
+
     def test_invalid_yaml_syntax(self):
         """Test loading YAML with syntax errors."""
         with tempfile.TemporaryDirectory() as tmpdir:

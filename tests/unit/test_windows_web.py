@@ -1,6 +1,8 @@
-"""Unit tests for the /windows web page and dashboard widget (admin-only)."""
+"""Unit tests for the /windows web page (root configures) and dashboard widget."""
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+
+import pytest
 
 from llamacontroller import main as main_module
 from llamacontroller.api.dependencies import get_lifecycle_manager
@@ -35,19 +37,27 @@ def test_windows_page_unauthenticated(web_client):
         assert resp.headers["location"].startswith("/login")
 
 
-# 403: non-admin
-def test_windows_page_non_admin(web_client, non_admin_user):
-    with web_client(non_admin_user) as client:
+@pytest.mark.parametrize("user_fixture", ["non_admin_user", "admin_user"])
+def test_windows_page_non_root_sees_only_live_schedules(
+        request, web_client, db_session, user_fixture):
+    _daily_row(db_session, name="live-pending")
+    _daily_row(db_session, name="live-active", status="active",
+               last_start_date=datetime.now().date())
+    _daily_row(db_session, name="hidden-disabled", enabled=False)
+    _daily_row(db_session, name="hidden-cancelled", status="cancelled", enabled=False)
+    _daily_row(db_session, name="hidden-expired", status="expired")
+    crud.create_window(
+        db_session, name="hidden-missed", recurrence="none", created_by="admin",
+        start_at=datetime.now() - timedelta(hours=2), end_at=datetime.now() - timedelta(hours=1),
+    )
+    with web_client(request.getfixturevalue(user_fixture)) as client:
         resp = client.get("/windows")
-        assert resp.status_code == 403
-
-
-def test_windows_page_admin_forbidden(web_client, admin_user):
-    with web_client(admin_user) as client:
-        assert client.get("/windows").status_code == 403
-        resp = client.get("/")
         assert resp.status_code == 200
-        assert "href=\"/windows\"" not in resp.text
+        assert "live-pending" in resp.text and "live-active" in resp.text
+        assert "hidden-" not in resp.text
+        assert "href=\"/windows\"" in resp.text
+        for control in ("hx-post", "hx-delete", "window-create-form"):
+            assert control not in resp.text
 
 
 def test_windows_page_admin(web_client, root_user):
@@ -58,12 +68,6 @@ def test_windows_page_admin(web_client, root_user):
         assert "Pending (" in resp.text
         assert "href=\"/windows\"" in resp.text  # admin nav link
         assert "hx-swap-oob" not in resp.text  # would duplicate the header ids
-
-
-def test_windows_nav_link_non_admin(web_client, non_admin_user):
-    with web_client(non_admin_user) as client:
-        resp = client.get("/windows")
-        assert resp.status_code == 403
 
 
 # Create a recurring window via the form
@@ -165,7 +169,11 @@ def _daily_row(db_session, **kw):
     fields = dict(name="quiet", recurrence="daily", start_time="18:00",
                   end_time="20:00", created_by="admin")
     fields.update(kw)
-    return crud.create_window(db_session, **fields)
+    last_start_date = fields.pop("last_start_date", None)
+    row = crud.create_window(db_session, **fields)
+    if last_start_date is not None:
+        crud.update_window_state(db_session, row, last_start_date=last_start_date)
+    return row
 
 
 def test_toggle_window_via_htmx(web_client, root_user, db_session):
@@ -215,8 +223,11 @@ def test_purge_window_via_htmx(web_client, root_user, db_session):
         assert crud.get_window(db_session, active.id) is not None
 
 
-def test_toggle_and_purge_non_admin_forbidden(web_client, non_admin_user):
-    with web_client(non_admin_user) as client:
+def test_configure_non_root_forbidden(web_client, admin_user):
+    with web_client(admin_user) as client:
+        data = {"recurrence": "daily", "start_time": "18:00", "end_time": "20:00"}
+        assert client.post("/windows", data=data).status_code == 403
+        assert client.delete("/windows/1").status_code == 403
         assert client.post("/windows/1/toggle").status_code == 403
         assert client.delete("/windows/1/purge").status_code == 403
 
@@ -255,19 +266,33 @@ def test_dashboard_widget_admin(web_client, root_user, db_session):
         main_module.app.dependency_overrides[get_lifecycle_manager] = lambda: fake
         resp = client.get("/dashboard")
         assert resp.status_code == 200
-        assert "Upcoming Shutdown Periods" in resp.text
+        assert "Next Scheduled Shutdown" in resp.text
+        assert "data-shutdown-seconds" in resp.text
 
 
-def test_dashboard_widget_non_admin(web_client, non_admin_user, db_session):
-    crud.create_window(
-        db_session, name="quiet hours", recurrence="daily",
-        weekday=None, start_time="18:00", end_time="20:00",
-        start_at=None, end_at=None, enabled=True, status="pending",
-        created_by="admin-test",
-    )
+def test_dashboard_next_shutdown_non_root(web_client, non_admin_user, db_session):
+    now = datetime.now()
+    for name, hours, enabled in (("disabled-one", 1, False), ("soonest", 2, True),
+                                 ("later-one", 3, True)):
+        crud.create_window(
+            db_session, name=name, recurrence="none", enabled=enabled, created_by="admin",
+            start_at=now + timedelta(hours=hours), end_at=now + timedelta(hours=hours + 1),
+        )
     with web_client(non_admin_user) as client:
         fake = _FakeDashboardLifecycle()
         main_module.app.dependency_overrides[get_lifecycle_manager] = lambda: fake
         resp = client.get("/dashboard")
         assert resp.status_code == 200
-        assert "Upcoming Shutdown Periods" not in resp.text
+        assert "soonest" in resp.text
+        assert "later-one" not in resp.text and "disabled-one" not in resp.text
+        seconds = int(resp.text.split('data-shutdown-seconds="')[1].split('"')[0])
+        assert 7100 < seconds <= 7200
+
+
+def test_dashboard_next_shutdown_includes_active_recurring(web_client, non_admin_user, db_session):
+    _daily_row(db_session, name="running", status="active", last_start_date=datetime.now().date())
+    with web_client(non_admin_user) as client:
+        fake = _FakeDashboardLifecycle()
+        main_module.app.dependency_overrides[get_lifecycle_manager] = lambda: fake
+        resp = client.get("/dashboard")
+        assert "data-shutdown-seconds" in resp.text

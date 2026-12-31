@@ -31,7 +31,7 @@ class TestGpuDetector:
     
     def test_detect_gpus_returns_valid_statuses(self):
         """Test GPU detection returns valid status list with required fields."""
-        detector = GpuDetector(memory_threshold_mb=1024)
+        detector = GpuDetector(memory_threshold_mb=1024, mock_mode=True)
         gpu_statuses = detector.detect_gpus()
         
         # Should return list (may have GPUs or CPU fallback)
@@ -51,7 +51,7 @@ class TestGpuDetector:
     
     def test_memory_threshold_affects_selection(self):
         """Test that memory threshold correctly determines GPU selectability."""
-        detector = GpuDetector(memory_threshold_mb=1024)
+        detector = GpuDetector(memory_threshold_mb=1024, mock_mode=True)
         gpu_statuses = detector.detect_gpus()
         
         for status in gpu_statuses:
@@ -101,7 +101,8 @@ class TestMockGpuDetection:
         llama_config = config_manager.load_llama_cpp_config()
         
         detector = GpuDetector(
-            memory_threshold_mb=llama_config.gpu_detection.memory_threshold_mb
+            memory_threshold_mb=llama_config.gpu_detection.memory_threshold_mb,
+            mock_mode=True,
         )
         
         gpu_statuses = detector.detect_gpus()

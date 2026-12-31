@@ -130,7 +130,7 @@ class LlamaCppAdapter:
         
         try:
             # Validate model path
-            if not Path(model_path).exists():
+            if not self.config.gpu_detection.mock_mode and not Path(model_path).exists():
                 raise AdapterError(f"Model file not found: {model_path}")
             
             # Build command line arguments

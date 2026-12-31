@@ -10,13 +10,13 @@
 - **One-shot and recurring windows** (`none` / `daily` / `weekly`).
 - **Catch-up**: on startup, a window occurrence whose start time has passed is executed immediately.
 - **Time storage**: naive local time (consistent with the codebase), displayed as-is. One-shot windows store an absolute `start_at`; recurring windows store `start_time`/`end_time` (HH:MM) + optional `weekday` (for weekly).
-- **Permissions**: Admin-only — all window endpoints and the `/windows` UI require an admin user.
+- **Permissions**: root-only management — all window endpoints and every change through the UI require the root user. All logged-in users can view live schedules (§7).
 - **Failure policy**: per-occurrence failure counter; after **3 consecutive failed occurrences**, a recurring window is marked `cancelled` (terminal) and the operator is alerted in the UI. One-shot windows expire after their occurrence (no auto-cancel needed).
 - **Snapshot persistence**: the snapshot (JSON list of instances) is stored on the window row, so it survives application restarts.
 
 ## 1. Goals
 
-Enable admins to configure time windows in which all models are shut down, and which automatically bring those models back when the window ends — e.g. "from 18:00 to 09:00 tomorrow the models stay off", recurring daily/weekly, or one-shot.
+Enable the root user to configure time windows in which all models are shut down, and which automatically bring those models back when the window ends — e.g. "from 18:00 to 09:00 tomorrow the models stay off", recurring daily/weekly, or one-shot.
 
 ## 2. Non-goals (MVP)
 
@@ -111,9 +111,9 @@ Notes:
 - `end_at` for recurring windows is computed; for one-shot, `end_at` is computed at creation time from `start_at` + the window duration? **No** — for one-shot, both `start_at` and `end_at` are provided by the user (datetime-local input or API `end_at`). Validation: `end_at > start_at`.
 - The snapshot is only ever written/cleared by the scheduler — the user can't edit it.
 
-## 6. REST API — `/api/v1/windows` (tag `windows`, Admin-only)
+## 6. REST API — `/api/v1/windows` (tag `windows`, root-only)
 
-All endpoints require `get_current_user` **and** `current_user.is_admin()` (else 403).
+All endpoints require the `require_root` dependency (else 403).
 
 | Method | Path | Request | Response |
 |---|---|---|---|
@@ -128,18 +128,18 @@ All endpoints require `get_current_user` **and** `current_user.is_admin()` (else
 - Recurring (`daily`/`weekly`): require `start_time` and `end_time` (valid HH:MM, distinct); `weekday` required for `weekly`; `start_at`/`end_at` MUST be absent.
 - Response `WindowOut`: `{ id, name, recurrence, weekday, start_time, end_time, start_at, end_at, enabled, status, last_start_date, active_snapshot (list of {gpu_id, model_id}), snapshot_count, consecutive_failures, last_error, created_at, created_by }`.
 
-Errors: 400 validation, 403 non-admin, 404 unknown id, 409 duplicate, 422 malformed body.
+Errors: 400 validation, 403 non-root, 404 unknown id, 409 duplicate, 422 malformed body.
 
-## 7. Web UI (Admin-only)
+## 7. Web UI
 
-New `/windows` page (Jinja2 + HTMX), linked from the dashboard navbar (admins only). The page is a **time-slot configuration surface**:
+New `/windows` page (Jinja2 + HTMX), linked from the dashboard navbar. Non-root users get a read-only list of live schedules (`windows_readonly.html`); for root the page is a **time-slot configuration surface**:
 
-- Header: "Shutdown Windows" with counts (pending/active/cancelled/expired).
+- Header: "Schedules" with counts (pending/active/cancelled/expired).
 - Create form (HTMX POST): name (optional), recurrence (`one-shot` / `daily` / `weekly`), one-shot → datetime-local start + end; recurring → time pickers start/end + weekday selector (weekly). Live validation feedback (end != start; recurring end must not equal start; one-shot end > start).
 - List (HTMX): pending / active / cancelled / expired sections, each row showing name, recurrence (+ weekday), start→end, state badge, next-fire countdown, `active_snapshot` count, `consecutive_failures`, `last_error`; per-row **Cancel** button (HTMX DELETE); pending rows also have **Enable/Disable** and **Delete**, active rows **Cancel now** (confirm + spinner), cancelled/expired rows **Delete**.
-- Dashboard: small "Active / Upcoming Windows" widget (next 3 pending windows) linking to `/windows` (admins only).
+- Dashboard: "Next Scheduled Shutdown" card with a countdown for all users (root also sees the two that follow), linking to `/windows`.
 
-Templates: `windows.html` (page) + `partials/window_list.html` (list + form). Reuse the existing Tailwind/HTMX/Alpine stack and existing dashboard patterns. Nav link + widget hidden for non-admins.
+Templates: `windows.html` (page) + `partials/window_list.html` (list + form) + `windows_readonly.html` (non-root). Reuse the existing Tailwind/HTMX/Alpine stack and existing dashboard patterns.
 
 ## 8. Execution semantics & failure handling
 
@@ -197,8 +197,8 @@ tests/
     test_window_validation.py       # CreateWindowRequest validation: one-shot (future start/end, end > start, ≤ 30 days) vs recurring (HH:MM, differ, weekday required for weekly, not both shapes), duplicate-candidate helper
     test_window_crud.py             # create/get/list/update/delete/mark-active/expire against in-memory SQLite; snapshot JSON round-trip; timestamps set
     test_scheduler_sweeps.py        # shutdown sweep: snapshot capture (all loaded instances), partial failure (failed unload — excluded from snapshot), empty-GPU case; reload sweep: snapshot load on the right GPU(s), already-running skip, load failure — error recorded; occurrence accounting: success resets consecutive_failures, failure increments; recurring re-arm advances to next occurrence; one-shot expiry; 3 consecutive failures — cancelled; cancel clears snapshot
-    test_windows_api.py             # TestClient: auth required (401), non-admin 403, admin CRUD happy path (201/200), validation 400/422, duplicate 409, unknown id 404, DELETE cancels and clears snapshot
-    test_windows_web.py             # TestClient GET /windows: admin 200 (renders), non-admin rejected, dashboard widget presence for admin
+    test_windows_api.py             # TestClient: auth required (401), non-root 403, root CRUD happy path (201/200), validation 400/422, duplicate 409, unknown id 404, DELETE cancels and clears snapshot
+    test_windows_web.py             # TestClient GET /windows: root full page, non-root read-only live schedules, configuration 403 for non-root, next-shutdown card for all users
   integration/
     test_scheduler_loop.py          # WindowScheduler.run() with FakeLifecycleManager + real in-memory DB + tiny poll interval + frozen clock: one-shot shutdown → active → reload → expired; daily window re-arms across occurrences; catch-up on startup executes a past-start window immediately; a sweep failure does not kill the loop
 ```
@@ -222,7 +222,7 @@ tests/
 - `src/llamacontroller/web/templates/windows.html`
 - `src/llamacontroller/web/templates/partials/window_list.html`
 - `scripts/test_windows.py`
-- `docs/plans/SCHEDULED_MODEL_LIFECYCLE.md` (this document)
+- `docs/plans/scheduled-model-lifecycle.md` (this document)
 - `tests/` — `conftest.py`, `unit/test_occurrences.py`, `unit/test_window_validation.py`, `unit/test_window_crud.py`, `unit/test_scheduler_sweeps.py`, `unit/test_windows_api.py`, `unit/test_windows_web.py`, `integration/test_scheduler_loop.py` (see Section 9)
 
 **Modified:**
@@ -231,8 +231,10 @@ tests/
 - `src/llamacontroller/api/dependencies.py` — window scheduler global + getter
 - `src/llamacontroller/main.py` — lifespan: start/stop scheduler; include router
 - `src/llamacontroller/web/routes.py` — `/windows` GET/POST/DELETE routes
-- `src/llamacontroller/web/templates/base.html` — nav link (admin-only)
-- `src/llamacontroller/web/templates/partials/dashboard_content.html` — upcoming-windows widget (admin-only)
+- `src/llamacontroller/web/templates/base.html` — nav link (all logged-in users)
+- `src/llamacontroller/web/templates/partials/dashboard_content.html` — next-shutdown card (all users)
+- `src/llamacontroller/web/templates/dashboard.html` — countdowns and change polling
+- `src/llamacontroller/web/templates/windows_readonly.html` — non-root schedules view (new)
 - `pytest.ini` — removed (single source of truth in `pyproject.toml`)
 - `docs/user-manual-*.md` (optional) — user docs section
 
@@ -267,6 +269,11 @@ No new runtime dependencies. Test infrastructure changes: one-time consolidation
 - [x] Post-review fixes: `created_at` uses local time; timezone-aware datetimes are rejected (422); a shutdown failure survives a restart (via `last_error`); a window is marked `active` before unloading, so it cannot be cancelled mid-sweep; header counts on `/windows` refresh after create/cancel.
 - [x] **Fake llama-server** (beyond the original plan): `tests/mock/llama-server.bat` + `tests/mock/fake_llama_server.py`, same mechanism as the mock `nvidia-smi.bat`. Simulates load time (`MOCK_LLAMA_LOAD_SECONDS`, `/health` 503 → 200), slow unload (`MOCK_LLAMA_UNLOAD_SECONDS`, process and port linger after the controller stops it) and load failure (`MOCK_LLAMA_FAIL=1`).
 - [x] **`scripts/test_windows_mock_llama.py`**: end-to-end smoke test in a temp dir (throwaway config/DB) using the real lifecycle manager, adapter, process registry and `WindowScheduler`. Verified: timed load, reload while the old process lingers, one-shot window shutdown → `active` → reload → `expired`, models back on original GPUs. PASSED.
+
+### Update 2026-12-31: visibility for all users
+- [x] Read-only `/windows` view for non-root users and next-shutdown card with countdown on the dashboard (§7).
+- [x] Unit tests updated; `pytest tests/` passes (2 skipped).
+- [x] Checked in Edge with separate root and regular-user sessions against a throwaway app instance and the fake llama-server, including a full shutdown/reload cycle and a phone-width view.
 
 ### Remaining limitations
 - [ ] Verify against the `win_webdev` env (Python 3.14): it does not exist on the machine used; all results above are from the `opencode` env (Python 3.12).

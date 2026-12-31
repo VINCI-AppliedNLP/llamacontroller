@@ -11,6 +11,7 @@ LlamaController is a web-based management system for controlling the lifecycle o
 - Secure authentication and token-based access
 - Multi-GPU selection and process management
 - User-friendly Web UI for model operations
+- [Scheduled shutdowns](user-manual-06-web-ui.md#scheduled-shutdown-windows) that unload models and reload them afterwards
 
 ### Target Audience
 

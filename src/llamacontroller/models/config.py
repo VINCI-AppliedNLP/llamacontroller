@@ -5,8 +5,10 @@ Pydantic models for configuration validation.
 """
 
 from typing import List, Optional, Dict, Any, Union, Literal
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 from pathlib import Path
+
+MOCK_LLAMA_SERVER = Path(__file__).resolve().parents[3] / "tests" / "mock" / "llama-server.bat"
 
 class GpuPortsConfig(BaseModel):
     """GPU port mapping configuration."""
@@ -41,16 +43,21 @@ class LlamaCppConfig(BaseModel):
     max_restart_attempts: int = Field(default=3, ge=0, description="Max restart attempts")
     timeout_seconds: int = Field(default=300, ge=1, description="Timeout for operations")
     
-    @field_validator("executable_path")
-    @classmethod
-    def validate_executable_path(cls, v: str) -> str:
-        """Validate that executable path exists."""
-        path = Path(v)
+    @model_validator(mode="after")
+    def validate_executable_path(self) -> "LlamaCppConfig":
+        """Use the fake llama-server in mock mode; otherwise require the real one to exist."""
+        if self.gpu_detection.mock_mode:
+            mock_server = MOCK_LLAMA_SERVER
+            if not mock_server.is_file():
+                raise ValueError(f"mock_mode is on but mock llama-server not found at: {mock_server}")
+            self.executable_path = str(mock_server)
+            return self
+        path = Path(self.executable_path)
         if not path.exists():
-            raise ValueError(f"llama-server executable not found at: {v}")
+            raise ValueError(f"llama-server executable not found at: {self.executable_path}")
         if not path.is_file():
-            raise ValueError(f"Path is not a file: {v}")
-        return v
+            raise ValueError(f"Path is not a file: {self.executable_path}")
+        return self
     
     @field_validator("log_level")
     @classmethod
@@ -194,13 +201,14 @@ class ModelConfig(BaseModel):
     
     @field_validator("path")
     @classmethod
-    def validate_model_path(cls, v: str) -> str:
-        """Validate that model file exists."""
+    def validate_model_path(cls, v: str, info: ValidationInfo) -> str:
+        """Validate that model file exists (not required in mock mode)."""
         path = Path(v)
-        if not path.exists():
-            raise ValueError(f"Model file not found at: {v}")
-        if not path.is_file():
-            raise ValueError(f"Path is not a file: {v}")
+        if not (info.context or {}).get("mock_mode"):
+            if not path.exists():
+                raise ValueError(f"Model file not found at: {v}")
+            if not path.is_file():
+                raise ValueError(f"Path is not a file: {v}")
         if not path.suffix.lower() in [".gguf", ".bin"]:
             raise ValueError(f"Invalid model file format. Expected .gguf or .bin, got: {path.suffix}")
         return v

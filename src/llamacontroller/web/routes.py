@@ -7,6 +7,7 @@ Uses HTMX for dynamic interactions and Jinja2 for server-side rendering.
 
 import inspect
 import logging
+import math
 from datetime import datetime
 from typing import Optional
 
@@ -177,12 +178,28 @@ def _blackout_state(blackout, lifecycle_manager) -> str:
     return f"{blackout['end']:%Y-%m-%dT%H:%M}|{blackout['restoring']}|{instances}"
 
 
+def _dashboard_shutdowns(db, user, now) -> list:
+    """The next shutdown for everyone; root also gets the two after it."""
+    return _upcoming_windows(db, now)[:3 if user.is_root() else 1]
+
+
+def _schedule_state(shutdowns) -> str:
+    """Fingerprint of the next-shutdown card."""
+    return "|".join(f"{w['id']}@{w['next_fire_at']:%Y-%m-%dT%H:%M}" for w in shutdowns)
+
+
 def _window_context(db, user, lifecycle_manager) -> dict:
     """Shutdown-window values every dashboard render needs."""
     now = datetime.now()
     blackout = get_active_blackout(db, now)
+    shutdowns = _dashboard_shutdowns(db, user, now)
     return {
-        "upcoming_windows": _upcoming_windows(db, now) if user.is_root() else None,
+        "next_shutdown": shutdowns[0] if shutdowns else None,
+        "next_shutdown_seconds": (
+            math.ceil((shutdowns[0]["next_fire_at"] - now).total_seconds()) if shutdowns else 0
+        ),
+        "later_shutdowns": shutdowns[1:],
+        "schedule_state": _schedule_state(shutdowns),
         "blackout": blackout,
         "blackout_state": _blackout_state(blackout, lifecycle_manager),
         "can_manage_windows": user.is_root(),
@@ -195,11 +212,15 @@ async def dashboard_blackout_state(
     lifecycle_manager: ModelLifecycleManager = Depends(get_lifecycle_manager),
     db: Session = Depends(get_db)
 ):
-    """Cheap poll used by the dashboard to notice a window starting or ending."""
+    """Cheap poll used by the dashboard to notice a window starting, ending or changing."""
     if user is None:
-        return {"state": None}
-    blackout = get_active_blackout(db, datetime.now())
-    return {"state": _blackout_state(blackout, lifecycle_manager)}
+        return {"state": None, "schedule": None}
+    now = datetime.now()
+    blackout = get_active_blackout(db, now)
+    return {
+        "state": _blackout_state(blackout, lifecycle_manager),
+        "schedule": _schedule_state(_dashboard_shutdowns(db, user, now)),
+    }
 
 
 @router.get("/dashboard", response_class=HTMLResponse, include_in_schema=False)
@@ -693,7 +714,7 @@ async def api_ui_redirect(
 
 
 # ============================================================================
-# Scheduled shutdown windows (admin-only)
+# Scheduled shutdown windows (read-only for everyone, configuration is root-only)
 # ============================================================================
 _WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
@@ -794,24 +815,35 @@ def _fetch_windows(db, now):
     }
 
 
-def _upcoming_windows(db, now, limit=3):
-    """The next few pending windows (earliest fire first) for the dashboard widget."""
+def _upcoming_windows(db, now):
+    """Enabled windows that will start again, soonest first.
+
+    Includes a recurring window that is active now, since it fires again later.
+    """
     from ..db import crud
 
-    try:
-        rows = crud.list_windows(db, status="pending", enabled=True, limit=10)
-    except Exception:
-        return []
     out = []
-    for w in rows:
-        next_fire = _next_fire(w, now)
-        if next_fire is None:
+    try:
+        rows = [
+            row
+            for state in ("pending", "active")
+            for row in crud.list_windows(db, status=state, enabled=True, limit=500)
+        ]
+    except Exception:
+        logger.exception("Could not list shutdown windows")
+        return out
+    for row in rows:
+        try:
+            next_start = next_occurrence_start(_window_fields(row), now)
+        except Exception:
             continue
-        display = _window_display(w, now)
-        display["next_fire_at"] = next_fire
+        if next_start is None:
+            continue
+        display = _window_display(row, now)
+        display["next_fire_at"] = next_start
         out.append(display)
     out.sort(key=lambda w: w["next_fire_at"])
-    return out[:limit]
+    return out
 
 
 def _error_message(exc) -> str:
@@ -835,9 +867,27 @@ async def windows_page(
     user: User = Depends(get_current_user_from_session),
     db: Session = Depends(get_db),
 ):
-    """Display the scheduled-windows page (admin-only)."""
-    _require_admin_web(user)
-    data = _fetch_windows(db, datetime.now())
+    """Display the schedules page; non-root users only see live schedules."""
+    now = datetime.now()
+    if not user.is_root():
+        from ..db import crud
+
+        return templates.TemplateResponse(
+            "windows_readonly.html",
+            {
+                "request": request,
+                "user": user,
+                "active_page": "windows",
+                "active_windows": [
+                    _window_display(w, now)
+                    for w in crud.list_windows(db, status="active", enabled=True, limit=500)
+                ],
+                "scheduled_windows": [
+                    w for w in _upcoming_windows(db, now) if w["status"] == "pending"
+                ],
+            },
+        )
+    data = _fetch_windows(db, now)
     return templates.TemplateResponse(
         "windows.html",
         {

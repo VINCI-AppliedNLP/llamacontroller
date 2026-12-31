@@ -154,7 +154,7 @@ All changes are backward compatible and do not affect existing APIs or functiona
 
 ### New Files
 - `scripts/test_gpu_refresh_improvements.py`
-- `docs/GPU_REFRESH_IMPROVEMENTS.md` (this document)
+- `docs/gpu-refresh-improvements.md` (this document)
 
 ## Version Information
 

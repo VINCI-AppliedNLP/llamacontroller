@@ -4,7 +4,7 @@ Web app for managing llama.cpp models, with an Ollama-compatible REST API and a 
 
 ## Getting started
 
-- [Quickstart](QUICKSTART.md)
+- [Quickstart](quickstart.md)
 
 ## User manual
 
@@ -19,12 +19,13 @@ Web app for managing llama.cpp models, with an Ollama-compatible REST API and a 
 
 ## Guides and design notes
 
-- [Accessing llama-server](ACCESSING_LLAMA_SERVER.md)
-- [Parameter configuration](PARAMETER_CONFIGURATION.md)
-- [Token authentication](TOKEN_AUTHENTICATION_GUIDE.md)
-- [Token validation design](TOKEN_VALIDATION_DESIGN.md)
-- [Process registry](PROCESS_REGISTRY.md)
-- [GPU status detection](GPU_STATUS_DETECTION.md)
-- [GPU refresh and load protection](GPU_REFRESH_IMPROVEMENTS.md)
-- [GPU mock testing](GPU_MOCK_TESTING.md)
-- [Air-gap machine fix](AIR_GAP_FIX.md)
+- [Accessing llama-server](accessing-llama-server.md)
+- [Parameter configuration](parameter-configuration.md)
+- [Token authentication](token-authentication-guide.md)
+- [Token validation design](token-validation-design.md)
+- [Process registry](process-registry.md)
+- [Scheduled model shutdown design](plans/scheduled-model-lifecycle.md)
+- [GPU status detection](gpu-status-detection.md)
+- [GPU refresh and load protection](gpu-refresh-improvements.md)
+- [GPU mock testing](gpu-mock-testing.md)
+- [Air-gap machine fix](air-gap-fix.md)
