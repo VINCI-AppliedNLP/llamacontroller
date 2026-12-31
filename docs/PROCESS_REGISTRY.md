@@ -120,19 +120,13 @@ curl -X POST "http://localhost:8000/api/v1/cleanup-orphaned?force=true" \
 
 ## 测试
 
-使用提供的测试脚本验证功能：
+使用自动化测试验证功能（`scripts/test_process_registry.py` 已移除）：
 
 ```bash
-# 运行进程注册测试
-python scripts/test_process_registry.py
+python -m pytest tests/test_lifecycle.py
 ```
 
-测试脚本将：
-1. 初始化进程注册表
-2. 验证已注册的进程
-3. 检测孤立进程
-4. 获取 GPU 状态
-5. （可选）加载模型并验证注册
+相关测试覆盖：进程注册与恢复、重新接管已运行的进程、加载失败后的清理。
 
 ## 工作原理
 
@@ -151,9 +145,15 @@ python scripts/test_process_registry.py
 
 3. **启动时恢复**:
    - 读取 `data/processes.json`
-   - 验证每个进程是否仍在运行
+   - 验证每个进程是否仍在运行（进程名或命令行包含 `llama`/`server`，以兼容启动器包装进程）
    - 清理无效的注册记录
-   - 恢复有效进程的状态
+   - **重新接管**仍在运行且模型存在于 `models-config.yaml` 的进程：为其重建 GPU 实例（`LlamaCppAdapter.attach_to_process`），之后可在 Web UI/API 中正常卸载、切换和监控；重新接管之前的进程输出日志不可获取
+   - 运行未知模型的进程不会被接管（仅记录警告，无法从 UI 管理）
+
+### 加载失败清理与并发保护
+
+- 加载失败（进程在启动阶段退出、就绪超时或被取消）时，会终止已启动的 llama-server，不留孤儿进程；错误信息包含日志末尾几行
+- 正在加载的实例和端口会被预留，防止同一 GPU/模型的并发加载及端口冲突
 
 ### 孤立进程检测
 
@@ -221,5 +221,5 @@ python run.py
 - **集成**: `src/llamacontroller/core/lifecycle.py`
 - **API**: `src/llamacontroller/api/management.py`
 - **数据**: `data/processes.json`
-- **测试**: `scripts/test_process_registry.py`
+- **测试**: `tests/test_lifecycle.py`
 - **设计文档**: `design/09-process-registry-management.md`

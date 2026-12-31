@@ -367,9 +367,19 @@ curl http://localhost:3000/api/v1/tokens \
 
 ### 权限错误
 
-- Web UI需要session cookie
-- API调用需要Bearer token
-- 不能混用（session不能用于API，token不能用于WebUI）
+- Web UI需要session cookie；API也接受 `X-Session-ID` 请求头传递session（优先于Cookie，其次才是Bearer token）
+- API调用通常使用Bearer token
+- 角色：`user`、`admin`、`root`。`root` 包含 `admin` 的全部权限，并且是唯一可以管理计划关闭窗口（`/api/v1/windows`、`/windows` 页面）的角色；只有 root 可以修改或删除 root 用户（否则返回403）
+
+### 登录锁定
+
+连续登录失败达到 `max_login_attempts` 次后，账户会被锁定 `lockout_duration` 秒；锁定过期后失败计数重新开始。会话有效期为 `session_timeout` 秒。这三项均在 `config/auth-config.yaml` 的 `authentication` 部分配置（未加载配置时默认值为 3600 / 5 / 300）。
+
+### Token创建限制
+
+- Token名称不能为空白，Web UI中最长100个字符
+- 自定义Token值长度必须为 8-256 个字符；留空则自动生成43字符的安全Token
+- 新建的Token只在创建后显示一次（Web UI提供"Copy"按钮）；列表中的时间按浏览器本地时区显示，悬停可查看UTC时间
 
 ## 总结
 

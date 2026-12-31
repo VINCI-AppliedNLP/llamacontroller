@@ -32,7 +32,7 @@ LlamaController provides a user-friendly Web UI for managing models, GPUs, token
 
 ## Scheduled Shutdown Windows
 
-Use the "Windows" page (`/windows`, admin only) to unload all models automatically during a time slot and reload them afterwards (for example, to free GPUs overnight). The dashboard also lists the next pending windows.
+Use the "Windows" page (`/windows`, root only) to unload all models automatically during a time slot and reload them afterwards (for example, to free GPUs overnight). The dashboard also lists the next pending windows.
 
 - **Create Window**: choose a recurrence and times (server local time).
   - *One-shot*: absolute start and end; start must be in the future and within 30 days.
@@ -46,7 +46,7 @@ Use the "Windows" page (`/windows`, admin only) to unload all models automatical
 - **Cancel / enable / disable / delete**: *pending* windows can be cancelled (kept in history as `cancelled`) or enabled/disabled (`PATCH /api/v1/windows/{id}`). Cancelling an `active` window reloads its models immediately and allows loading again (if no other window is active). Pending, cancelled and expired windows can be deleted.
 - **Failures**: if an unload or reload fails, the error is shown on the window. A recurring window that fails 3 occurrences in a row is cancelled automatically; a one-shot window still expires.
 - The server must be running at the end time for models to be reloaded.
-- API: `GET/POST /api/v1/windows`, `GET/PATCH/DELETE /api/v1/windows/{id}` (admin only). All actions are recorded in the audit log.
+- API: `GET/POST /api/v1/windows`, `GET/PATCH/DELETE /api/v1/windows/{id}` (root only). All actions are recorded in the audit log.
 
 ## Viewing Logs
 

@@ -2,6 +2,21 @@
 
 本指南说明如何在没有真实 GPU 的机器上测试 GPU 状态检测功能。
 
+> **重要**：`gpu_detection.mock_mode` / `mock_data_path` 配置项目前**不会**被检测器读取。Mock 仅在 `tests/mock/nvidia-smi.bat` 存在时生效——`GpuDetector` 会把 `tests/mock/` 加到 `PATH` 前面，从而调用模拟的 `nvidia-smi`。要测试真实 GPU，请移走/重命名该文件。切换场景请使用环境变量 `NVIDIA_SMI_MOCK_FILE`（指向 `tests/mock/scenarios/` 下的文件），详见 `tests/mock/README.md`。下文中通过 `mock_mode` 配置启用的步骤已过时。
+
+## 有状态 Mock（模拟 llama-server 占用显存）
+
+`tests/mock/fake_llama_server.py` 与 `tests/mock/llama-server.bat` 提供模拟的 llama-server。设置 `MOCK_GPU_STATE_DIR` 后，模拟的 `nvidia-smi` 会在基础输出（`gpu_output.txt`：四个 48GB GPU）上叠加正在运行的模拟 llama-server 占用的显存，并在进程表中列出它们，这样在 Web UI 加载/卸载模型时能看到 GPU 状态随之变化：
+
+```powershell
+$env:MOCK_GPU_STATE_DIR = "$env:TEMP\mock_gpu"   # 启动应用前设置
+$env:MOCK_LLAMA_MEMORY_MB = "22528"              # 每个模型占用的显存 (MiB，默认 22528)
+```
+
+单个模型可在 `cli_params` 中设置 `mock-memory-mb`（仅限模拟服务器）。多 GPU 加载时显存平均分配；进程退出后显存自动释放。
+
+`scripts/check_gpu_process_ids.py` 可用于检查检测到的 GPU 进程 ID。nvidia-smi 解析已兼容 `N/A` 的 GI/CI 列（非 MIG 模式）和 `C+G` 类型。
+
 ## 配置说明
 
 ### 启用 Mock 模式

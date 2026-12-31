@@ -40,9 +40,12 @@ def test_load_model(config_manager):
 ## Running Tests
 
 ```bash
-pytest
-pytest --cov=src/llamacontroller --cov-report=html
+python -m pytest
+python -m pytest tests/unit
+python -m pytest --cov=src/llamacontroller --cov-report=html
 ```
+
+Configuration (including coverage) lives in `pyproject.toml` (`[tool.pytest.ini_options]`). Tests are hermetic: generated config, in-memory database, mock `llama-server`/`nvidia-smi` from `tests/mock/`; no real server or GPU is needed. `tests/unit/` covers shutdown windows (CRUD, validation, scheduler sweeps, API/web, load blocking), auth access and the Ollama proxy; `tests/integration/` covers the scheduler loop. The old manual smoke scripts under `scripts/` were removed in favour of these tests. See `tests/README.md` and `tests/mock/README.md`.
 
 ## Continuous Integration
 
