@@ -24,14 +24,22 @@
                     {% if not w.enabled %}<span class="ml-2 text-xs font-medium text-yellow-700 bg-yellow-100 px-2 py-0.5 rounded-full">disabled</span>{% endif %}
                 </p>
                 <p class="text-xs text-gray-500">{{ w.recurrence_label }} — {{ w.window_desc }}</p>
-                <p class="text-xs text-gray-400">Next fire: {% if w.next_fire_at %}{{ w.next_fire_at.strftime('%Y-%m-%d %H:%M') }}{% else %}—{% endif %}</p>
+                {% if w.enabled %}<p class="text-xs text-gray-400">Next fire: {% if w.next_fire_at %}{{ w.next_fire_at.strftime('%Y-%m-%d %H:%M') }}{% else %}—{% endif %}</p>{% endif %}
                 {% if w.consecutive_failures > 0 %}<p class="text-xs text-red-600">Failed {{ w.consecutive_failures }} time(s)</p>{% endif %}
             </div>
-            <button type="button" hx-delete="/windows/{{ w.id }}" hx-target="#window-list" hx-swap="innerHTML"
-                    class="text-sm text-red-600 hover:text-red-800 font-medium">Cancel</button>
+            <div class="flex items-center gap-3">
+                <button type="button" hx-post="/windows/{{ w.id }}/toggle" hx-target="#window-list" hx-swap="innerHTML"
+                        class="text-sm text-indigo-600 hover:text-indigo-800 font-medium">{{ 'Disable' if w.enabled else 'Enable' }}</button>
+                <button type="button" hx-delete="/windows/{{ w.id }}" hx-target="#window-list" hx-swap="innerHTML"
+                        class="text-sm text-red-600 hover:text-red-800 font-medium">Cancel</button>
+                <button type="button" hx-delete="/windows/{{ w.id }}/purge" hx-target="#window-list" hx-swap="innerHTML"
+                        hx-confirm="Permanently delete this shutdown period?"
+                        class="text-sm text-gray-600 hover:text-gray-800 font-medium">Delete</button>
+            </div>
         </li>
+
         {% else %}
-        <li class="px-4 py-6 text-sm text-gray-500">No pending windows</li>
+        <li class="px-4 py-6 text-sm text-gray-500">No pending shutdown periods</li>
         {% endfor %}
     </ul>
 </div>
@@ -43,15 +51,29 @@
     </div>
     <ul class="divide-y divide-gray-200">
         {% for w in active_windows %}
-        <li class="px-4 py-3">
-            <p class="text-sm font-medium text-gray-900">{{ w.name }}</p>
-            <p class="text-xs text-gray-500">{{ w.recurrence_label }} — {{ w.window_desc }}</p>
-            <p class="text-xs text-gray-400">Next fire: {% if w.next_fire_at %}{{ w.next_fire_at.strftime('%Y-%m-%d %H:%M') }}{% else %}—{% endif %}</p>
-            <p class="text-xs text-gray-500 mt-1">{{ w.snapshot_count }} model{{ '' if w.snapshot_count == 1 else 's' }} will be reloaded</p>
-            {% if w.last_error %}<p class="text-xs text-red-600 mt-1">Last error: {{ w.last_error }}</p>{% endif %}
+        <li class="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <p class="text-sm font-medium text-gray-900">{{ w.name }}</p>
+                <p class="text-xs text-gray-500">{{ w.recurrence_label }} — {{ w.window_desc }}</p>
+                <p class="text-xs text-gray-400">Reloads at: {% if w.next_fire_at %}{{ w.next_fire_at.strftime('%Y-%m-%d %H:%M') }}{% else %}—{% endif %}</p>
+                <p class="text-xs text-gray-500 mt-1">{{ w.snapshot_count }} model{{ '' if w.snapshot_count == 1 else 's' }} will be reloaded</p>
+                {% if w.last_error %}<p class="text-xs text-red-600 mt-1">Last error: {{ w.last_error }}</p>{% endif %}
+            </div>
+            <button type="button" hx-delete="/windows/{{ w.id }}" hx-target="#window-list" hx-swap="innerHTML"
+                    hx-disabled-elt="this" hx-confirm="Cancel this active shutdown period and reload its models now?"
+                    class="text-sm text-red-600 hover:text-red-800 font-medium disabled:opacity-50">
+                Cancel now
+                <span class="htmx-indicator ml-1">
+                    <svg class="animate-spin h-4 w-4 text-red-700" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                    </svg>
+                </span>
+            </button>
         </li>
+
         {% else %}
-        <li class="px-4 py-6 text-sm text-gray-500">No active windows</li>
+        <li class="px-4 py-6 text-sm text-gray-500">No active shutdown periods</li>
         {% endfor %}
     </ul>
 </div>
@@ -67,11 +89,17 @@
             <div>
                 <p class="text-sm font-medium text-gray-500">{{ w.name }}</p>
                 <p class="text-xs text-gray-400">{{ w.recurrence_label }} — {{ w.window_desc }}</p>
+                {% if w.last_error %}<p class="text-xs text-red-600 mt-1">Last error: {{ w.last_error }}</p>{% endif %}
             </div>
-            <span class="text-xs font-medium text-gray-600 bg-gray-100 px-2 py-0.5 rounded-full">cancelled</span>
+            <div class="flex items-center gap-3">
+                <span class="text-xs font-medium text-gray-600 bg-gray-100 px-2 py-0.5 rounded-full">cancelled</span>
+                <button type="button" hx-delete="/windows/{{ w.id }}/purge" hx-target="#window-list" hx-swap="innerHTML"
+                        hx-confirm="Permanently delete this shutdown period?"
+                        class="text-sm text-gray-600 hover:text-gray-800 font-medium">Delete</button>
+            </div>
         </li>
         {% else %}
-        <li class="px-4 py-6 text-sm text-gray-500">No cancelled windows</li>
+        <li class="px-4 py-6 text-sm text-gray-500">No cancelled shutdown periods</li>
         {% endfor %}
     </ul>
 </div>
@@ -88,10 +116,15 @@
                 <p class="text-sm font-medium text-gray-500">{{ w.name }}</p>
                 <p class="text-xs text-gray-400">{{ w.recurrence_label }} — {{ w.window_desc }}</p>
             </div>
-            <span class="text-xs font-medium text-green-700 bg-green-100 px-2 py-0.5 rounded-full">expired</span>
+            <div class="flex items-center gap-3">
+                <span class="text-xs font-medium text-green-700 bg-green-100 px-2 py-0.5 rounded-full">expired</span>
+                <button type="button" hx-delete="/windows/{{ w.id }}/purge" hx-target="#window-list" hx-swap="innerHTML"
+                        hx-confirm="Permanently delete this shutdown period?"
+                        class="text-sm text-gray-600 hover:text-gray-800 font-medium">Delete</button>
+            </div>
         </li>
         {% else %}
-        <li class="px-4 py-6 text-sm text-gray-500">No expired windows</li>
+        <li class="px-4 py-6 text-sm text-gray-500">No expired shutdown periods</li>
         {% endfor %}
     </ul>
 </div>

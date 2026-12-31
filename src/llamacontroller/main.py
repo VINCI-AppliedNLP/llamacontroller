@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .api import auth, gpu, management, ollama, tokens, users, windows
 from .api.dependencies import initialize_managers, start_window_scheduler, stop_window_scheduler
+from .db.base import init_db
 from .utils.logging import setup_logging
 from .utils.server import get_server_config
 from .web import routes as web_routes
@@ -38,6 +39,10 @@ async def lifespan(app: FastAPI):
         # Initialize managers
         initialize_managers(config_dir="./config")
         logger.info("Managers initialized successfully")
+
+        # Create any missing tables (fresh install or upgrade); existing data is kept
+        Path("data").mkdir(exist_ok=True)
+        init_db()
 
         # Start the shutdown-window scheduler
         scheduler = start_window_scheduler()
@@ -99,6 +104,17 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.middleware("http")
+async def no_store_html(request: Request, call_next):
+    """Keep authenticated pages out of the browser cache so Back after logout can't show them."""
+    response = await call_next(request)
+    if (
+        response.headers.get("content-type", "").startswith("text/html")
+        and not request.url.path.startswith(("/docs", "/redoc"))
+    ):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 # Mount static files directory
 static_dir = Path(__file__).parent / "web" / "static"
@@ -203,6 +219,7 @@ async def custom_swagger_ui_html():
         title=f"{app.title} - Swagger UI",
         swagger_js_url="/static/js/swagger-ui-bundle.js",
         swagger_css_url="/static/css/swagger-ui.css",
+        swagger_favicon_url="data:,",
         swagger_ui_parameters={"persistAuthorization": True},
     )
 
@@ -213,6 +230,8 @@ async def custom_redoc_html():
         openapi_url=app.openapi_url or "/openapi.json",
         title=f"{app.title} - ReDoc",
         redoc_js_url="/static/js/redoc.standalone.js",
+        redoc_favicon_url="data:,",
+        with_google_fonts=False,
     )
 
 # Exception handler for 401 Unauthorized - redirect to login for web UI
@@ -233,6 +252,8 @@ async def http_exception_handler(request: Request, exc: HTTPException):
         request.url.path.startswith("/dashboard") or
         request.url.path.startswith("/tokens") or
         request.url.path.startswith("/logs") or
+        request.url.path.startswith("/windows") or
+        request.url.path.startswith("/api-ui") or
         (request.url.path == "/" and "text/html" in request.headers.get("accept", ""))
     )
     
@@ -295,10 +316,13 @@ async def not_found_handler(request: Request, exc):
             status_code=status.HTTP_302_FOUND
         )
     
-    # For API requests, return JSON 404
+    # For API requests, return JSON 404 (keep the detail of an explicit HTTPException)
+    detail = getattr(exc, "detail", None)
+    if not detail or detail == "Not Found":
+        detail = "Not found"
     return JSONResponse(
         status_code=404,
-        content={"detail": "Not found"}
+        content={"detail": detail}
     )
 
 # Exception handler for uncaught exceptions

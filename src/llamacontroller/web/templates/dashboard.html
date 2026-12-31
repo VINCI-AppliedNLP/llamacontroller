@@ -22,7 +22,7 @@
     </div>
     <div id="dashboard-content" 
          hx-get="/dashboard/refresh" 
-         hx-trigger="every 300s"
+         hx-trigger="every 300s [canAutoRefresh()]"
          hx-swap="innerHTML">
         {% include "partials/dashboard_content.html" %}
     </div>
@@ -30,6 +30,21 @@
 
 <script>
 (function() {
+    // Skip the periodic refresh while the user has GPUs selected or a request is in flight,
+    // otherwise the swap would silently discard their selection.
+    window.canAutoRefresh = function() {
+        if (document.querySelector('#dashboard-content .htmx-request')) {
+            return false;
+        }
+        return ![...document.querySelectorAll('#dashboard-content form[x-data]')].some(function(form) {
+            try {
+                return window.Alpine && Alpine.$data(form).selectedGpus.length > 0;
+            } catch (e) {
+                return false;
+            }
+        });
+    };
+
     // Refresh interval in seconds (5 minutes = 300 seconds)
     const REFRESH_INTERVAL = 300;
     let remainingSeconds = REFRESH_INTERVAL;
@@ -67,6 +82,43 @@
     
     // Start countdown on page load
     startCountdown();
+
+    // Shutdown window: live countdown, and reload the content when a window starts or ends
+    function updateBlackoutCountdown() {
+        const el = document.querySelector('[data-blackout-seconds]');
+        if (!el) {
+            return;
+        }
+        if (!el.dataset.target) {
+            el.dataset.target = Date.now() + Number(el.dataset.blackoutSeconds) * 1000;
+        }
+        const left = Math.max(0, Math.round((el.dataset.target - Date.now()) / 1000));
+        const hours = Math.floor(left / 3600);
+        const mins = Math.floor((left % 3600) / 60).toString().padStart(2, '0');
+        const secs = (left % 60).toString().padStart(2, '0');
+        el.textContent = left > 0 ? hours + ':' + mins + ':' + secs : 'a few seconds…';
+    }
+
+    async function checkBlackout() {
+        const current = document.getElementById('blackout-state');
+        if (!current || document.querySelector('#dashboard-content .htmx-request')) {
+            return;
+        }
+        try {
+            const response = await fetch('/dashboard/blackout');
+            const state = (await response.json()).state;
+            if (state !== null && state !== current.dataset.state) {
+                await htmx.ajax('GET', '/dashboard/refresh', {target: '#dashboard-content', swap: 'innerHTML'});
+                updateBlackoutCountdown();
+            }
+        } catch (e) {
+            // server unreachable; try again on the next poll
+        }
+    }
+
+    updateBlackoutCountdown();
+    setInterval(updateBlackoutCountdown, 1000);
+    setInterval(checkBlackout, 5000);
     
     // Reset countdown when HTMX refresh completes
     document.body.addEventListener('htmx:afterSwap', function(event) {

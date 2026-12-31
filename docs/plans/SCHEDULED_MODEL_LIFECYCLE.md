@@ -120,8 +120,8 @@ All endpoints require `get_current_user` **and** `current_user.is_admin()` (else
 | `GET` | `/api/v1/windows` | `?status=pending&enabled=true&limit=100` (optional) | `{ windows: [WindowOut, ...] }` |
 | `POST` | `/api/v1/windows` | `CreateWindowRequest` | `WindowOut` (201) |
 | `GET` | `/api/v1/windows/{id}` | — | `WindowOut` |
-| `DELETE` | `/api/v1/windows/{id}` | — | `{ success, message }` (cancel = delete/disable) |
-| `PATCH` | `/api/v1/windows/{id}` | `{ enabled: bool }` | `WindowOut` (optional) |
+| `DELETE` | `/api/v1/windows/{id}` | `?purge=true` (optional) | `{ success, message }` (cancel pending/active; `purge` hard-deletes non-active) |
+| `PATCH` | `/api/v1/windows/{id}` | `{ enabled: bool }` | `WindowOut` (pending only; see §8.1) |
 
 `CreateWindowRequest`: `{ name?, recurrence, weekday?, start_time?, end_time?, start_at?, end_at? }`.
 - One-shot (`recurrence=none`): require `start_at` and `end_at` (strictly future, `end_at > start_at`, within ≤ 30 days); `weekday`/`start_time`/`end_time` MUST be absent.
@@ -136,7 +136,7 @@ New `/windows` page (Jinja2 + HTMX), linked from the dashboard navbar (admins on
 
 - Header: "Shutdown Windows" with counts (pending/active/cancelled/expired).
 - Create form (HTMX POST): name (optional), recurrence (`one-shot` / `daily` / `weekly`), one-shot → datetime-local start + end; recurring → time pickers start/end + weekday selector (weekly). Live validation feedback (end != start; recurring end must not equal start; one-shot end > start).
-- List (HTMX): pending / active / cancelled / expired sections, each row showing name, recurrence (+ weekday), start→end, state badge, next-fire countdown, `active_snapshot` count, `consecutive_failures`, `last_error`; per-row **Cancel** button (HTMX DELETE).
+- List (HTMX): pending / active / cancelled / expired sections, each row showing name, recurrence (+ weekday), start→end, state badge, next-fire countdown, `active_snapshot` count, `consecutive_failures`, `last_error`; per-row **Cancel** button (HTMX DELETE); pending rows also have **Enable/Disable** and **Delete**, active rows **Cancel now** (confirm + spinner), cancelled/expired rows **Delete**.
 - Dashboard: small "Active / Upcoming Windows" widget (next 3 pending windows) linking to `/windows` (admins only).
 
 Templates: `windows.html` (page) + `partials/window_list.html` (list + form). Reuse the existing Tailwind/HTMX/Alpine stack and existing dashboard patterns. Nav link + widget hidden for non-admins.
@@ -146,6 +146,7 @@ Templates: `windows.html` (page) + `partials/window_list.html` (list + form). Re
 Ticks are evaluated sequentially for all enabled windows; each step is a try/except:
 
 1. **Shutdown step** (occurrence start <= now, not yet fired this occurrence):
+   - Wait for in-progress loads (`lifecycle.loading_keys`) to finish, so they are swept too. New loads are refused while the window is active (§8.2).
    - Snapshot = `{}`; for each instance in `lifecycle.gpu_instances` (all GPUs):
      - `unload_model(instance_key)`; on success → record `{gpu_id, model_id}` in snapshot; on failure → record error, continue.
    - Persist `active_snapshot`, set `last_start_date` = occurrence start date, `status = active`.
@@ -155,7 +156,20 @@ Ticks are evaluated sequentially for all enabled windows; each step is a try/exc
    - Clear `active_snapshot`; advance occurrence; `status = pending` (one-shot → `expired`, `enabled = false`).
    - Record audit `window_reload`.
 3. **Occurrence accounting**: an occurrence is "failed" if the shutdown or reload step raised at least one exception for it; `consecutive_failures` increments on failure and resets on success. At 3 → window marked `cancelled` (terminal) — operator alerted in the UI.
-4. **Cancel**: `DELETE` removes the window row (or marks `cancelled`); the snapshot is cleared.
+4. **Cancel**: see §8.1.
+
+### 8.1 Window management (enable/disable, delete, cancel)
+
+- **Enable/disable** (`PATCH /{id}`, web `POST /windows/{id}/toggle`): pending windows only — never an active one, since `tick` reads only enabled windows and its models would never reload. On re-enable, an occurrence whose start already passed is skipped (recurring: its date is stored in `last_start_date`); a one-shot whose `start_at` has passed returns 409. Disabled rows show no "Next fire".
+- **Cancel** (`DELETE /{id}`, web `DELETE /windows/{id}`): pending → `cancelled`, kept for history. Active → `WindowScheduler.cancel_active`: reloads the snapshot (skipping running instances), then sets `cancelled`, `enabled=false`, clears the snapshot. A load failure does not block the cancel; it is kept in `last_error` and reported (API `success=false` + message; web error banner; Cancelled list). If another window is still active, the snapshot is merged into that window instead so the models return when it ends.
+- **Delete** (`DELETE /{id}?purge=true`, web `DELETE /windows/{id}/purge`): hard delete of pending, cancelled and expired windows; active → 409. Audited as `window_delete`; the UI asks for confirmation.
+- **Concurrency**: `tick` and `cancel_active` share an `asyncio.Lock`. `tick` re-reads (`db.refresh`) each window and re-checks `status`/`enabled` before evaluating, so a toggle/cancel made mid-sweep is honoured.
+- Editing name/times/recurrence is out of scope. Audit actions also include `window_enable` / `window_disable` (web).
+
+### 8.2 Load blocking while a window is active
+
+- From the moment a window is `active` until its reload step finishes, user-initiated load/switch is refused for everyone, admins included: management API `POST /api/v1/models/load` and `/switch` return 409, the dashboard routes show the same message. Unload stays allowed. The scheduler's own reload and cancel-active call the lifecycle manager directly and are not blocked. To override, cancel the active window.
+- The dashboard shows a banner (window name, start → end in server time, countdown; "Restoring models…" after the end) and disables the GPU and Load buttons. It polls `GET /dashboard/blackout` every 5 s and reloads its content when the state changes. Overlapping windows are merged (earliest start, latest end).
 
 Notes:
 - Catch-up: on startup, windows whose occurrence start has passed fire immediately (snapshot from currently loaded models). Windows whose end has passed with an existing snapshot fire the reload immediately.
@@ -233,7 +247,7 @@ No new runtime dependencies. Test infrastructure changes: one-time consolidation
 | Server clock drift / NTP changes | Naive local times documented; UI shows absolute local time. |
 | Scheduler loop crash | Loop wrapped in try/except; `run()` restarts on exception (log + continue). |
 | Restart with many windows | Catch-up executes due steps serially; logs make progress visible. |
-| Deleting a window mid-sweep | `DELETE` only allowed for `pending` windows (not `active`); active windows must finish or be cancelled after reload. |
+| Deleting a window mid-sweep | Hard delete is refused for `active` windows (409); cancel-active shares a lock with the tick (§8.1). |
 | Duplicate windows (same name) | 409 on identical name + recurrence + same times. |
 
 ## 12. Implementation status (2026-12-29)

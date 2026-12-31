@@ -13,15 +13,28 @@
             {% set est_mb = model_memory_estimates.get(model.id, 0) if model_memory_estimates else 0 %}
             {# Check which GPUs already have this exact model loaded #}
             {% set loaded_on_gpus = [] %}
+            {% set loaded_gpu_indexes = [] %}
+            {% set crashed_on_gpus = [] %}
             {% if gpu_statuses %}
                 {% for inst_key, inst in gpu_statuses.items() %}
                     {% if inst and inst.model_id == model.id %}
-                        {% if loaded_on_gpus.append(inst.gpu_id|string) %}{% endif %}
+                        {% set inst_status = inst.status.value if inst.status.value is defined else inst.status %}
+                        {% if inst_status == 'running' %}
+                            {% if loaded_on_gpus.append(inst.gpu_id|string) %}{% endif %}
+                        {% else %}
+                            {% if crashed_on_gpus.append(inst.gpu_id|string) %}{% endif %}
+                        {% endif %}
+                        {% for g in (inst.gpu_id|string|replace(' ','')).split(',') %}
+                            {% if loaded_gpu_indexes.append(g) %}{% endif %}
+                        {% endfor %}
                     {% endif %}
                 {% endfor %}
             {% endif %}
             {% if loaded_on_gpus|length > 0 %}
             <p class="text-xs text-green-600 font-medium mb-1">✓ Running on GPU {{ loaded_on_gpus|join(', ') }}</p>
+            {% endif %}
+            {% if crashed_on_gpus|length > 0 %}
+            <p class="text-xs text-red-600 font-medium mb-1">✗ Crashed on GPU {{ crashed_on_gpus|join(', ') }} (unload to retry)</p>
             {% endif %}
             <form hx-post="/dashboard/load-model" 
                   hx-target="#dashboard-content" 
@@ -29,7 +42,7 @@
                   x-data="{ selectedGpus: [] }"
                   class="inline-block">
                 <input type="hidden" name="selected_model" value="{{ model.id }}">
-                <input type="hidden" name="gpu_id" x-model="selectedGpus.join(',') || '0'">
+                <input type="hidden" name="gpu_id" :value="[...selectedGpus].sort().join(',')">
                 
                 <div class="mb-2">
                     <label class="block text-xs font-medium text-gray-700 mb-1">
@@ -41,8 +54,8 @@
                                 {% set hw_gpu = hardware_gpu_status.gpus[gpu_idx] if hardware_gpu_status.gpus|length > gpu_idx else none %}
                                 {% set gpu_free_mb = (hw_gpu.memory_total - hw_gpu.memory_used) if hw_gpu else 0 %}
                                 {% set insufficient_memory = est_mb > 0 and gpu_free_mb < est_mb %}
-                                {% set already_loaded = gpu_idx|string in loaded_on_gpus %}
-                                {% set is_disabled = insufficient_memory or already_loaded %}
+                                {% set already_loaded = gpu_idx|string in loaded_gpu_indexes %}
+                                {% set is_disabled = blackout or insufficient_memory or already_loaded %}
                                 <button type="button"
                                         {% if is_disabled %}disabled{% endif %}
                                         @click="if (!{{ 'true' if is_disabled else 'false' }}) {
@@ -54,7 +67,8 @@
                                                 ? 'bg-blue-500 text-white' 
                                                 : 'bg-gray-200 text-gray-700'"
                                         class="px-3 py-1 rounded-lg text-xs font-medium transition {% if not is_disabled %}hover:shadow{% endif %} {% if is_disabled %}opacity-50 cursor-not-allowed{% endif %}"
-                                        {% if already_loaded %}title="GPU {{ gpu_idx }}: model already loaded here"
+                                        {% if blackout %}title="Unavailable during the scheduled shutdown"
+                                        {% elif already_loaded %}title="GPU {{ gpu_idx }}: model already loaded here"
                                         {% elif insufficient_memory %}title="GPU {{ gpu_idx }}: insufficient memory ({{ gpu_free_mb }} MiB free, {{ est_mb }} MiB needed)"
                                         {% else %}title="GPU {{ gpu_idx }}: {{ gpu_free_mb }} MiB free ({{ est_mb }} MiB needed)"{% endif %}>
                                     GPU {{ gpu_idx }}{% if already_loaded %} ✓{% elif insufficient_memory %} 🚫{% endif %}
@@ -62,9 +76,10 @@
                             {% endfor %}
                         {% else %}
                             <button type="button"
+                                    {% if blackout %}disabled title="Unavailable during the scheduled shutdown"{% endif %}
                                     @click="selectedGpus = ['cpu']"
                                     :class="selectedGpus.includes('cpu') ? 'bg-blue-500 text-white' : 'bg-gray-200 text-gray-700'"
-                                    class="px-3 py-1 rounded-lg text-xs font-medium transition hover:shadow">
+                                    class="px-3 py-1 rounded-lg text-xs font-medium transition hover:shadow{% if blackout %} opacity-50 cursor-not-allowed{% endif %}">
                                 CPU
                             </button>
                         {% endif %}
@@ -75,10 +90,15 @@
                 </div>
                 
                 <button type="submit" 
+                        {% if blackout %}
+                        disabled
+                        class="w-full inline-flex items-center justify-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-gray-300 cursor-not-allowed">
+                        {% else %}
                         :disabled="selectedGpus.length === 0"
                         :class="selectedGpus.length === 0 ? 'bg-gray-300 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700'"
                         class="w-full inline-flex items-center justify-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white disabled:opacity-50">
-<span class="load-button-text">Load Model</span>
+                        {% endif %}
+<span class="load-button-text">{{ 'Unavailable during shutdown' if blackout else 'Load Model' }}</span>
                     <span class="htmx-indicator ml-2">
                         <svg class="animate-spin h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                             <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>

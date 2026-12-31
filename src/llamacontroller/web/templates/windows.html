@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Scheduled Windows - LlamaController{% endblock %}
+{% block title %}Schedules - LlamaController{% endblock %}
 {% block content %}
 <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
     <div class="mb-8">
-        <h1 class="text-3xl font-bold text-gray-900">Scheduled Shutdown Windows</h1>
-        <p class="mt-2 text-gray-600">Automatically unload all loaded models during a time window and reload them at the end</p>
+        <h1 class="text-3xl font-bold text-gray-900">Schedules</h1>
+        <p class="mt-2 text-gray-600">Automatically unload all loaded models during a scheduled shutdown period and reload them at the end</p>
     </div>
 
     <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
@@ -28,7 +28,7 @@
 
     <div class="bg-white shadow sm:rounded-lg mb-6">
         <div class="px-4 py-5 sm:p-6">
-            <h3 class="text-lg font-medium text-gray-900 mb-4">Create Window</h3>
+            <h3 class="text-lg font-medium text-gray-900 mb-4">Schedule Shutdown Period</h3>
             <form id="window-create-form" hx-post="/windows" hx-target="#window-list" hx-swap="innerHTML" class="space-y-4">
                 <div>
                     <label class="block text-sm font-medium text-gray-700">Name (optional)</label>
@@ -89,7 +89,7 @@
 
                 <button type="submit"
                         class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-indigo-600 hover:bg-indigo-700">
-                    Create Window
+                    Schedule Shutdown Period
                 </button>
             </form>
         </div>

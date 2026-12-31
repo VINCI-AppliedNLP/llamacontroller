@@ -4,10 +4,13 @@ These are LlamaController-specific endpoints for model management.
 """
 
 import logging
-from typing import List, Union
+from datetime import datetime
+from typing import Dict, List, Union
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
 
 from ..core.lifecycle import ModelLifecycleManager, LifecycleError
+from ..core.scheduler import blackout_message, get_active_blackout
 from ..models.api import (
     LoadModelRequest,
     SwitchModelRequest,
@@ -25,13 +28,22 @@ from ..models.lifecycle import (
     AllGpuStatus,
     GpuInstanceStatus,
 )
-from .dependencies import get_lifecycle_manager
+from .dependencies import get_db, get_lifecycle_manager
 from ..auth.dependencies import get_current_user
 from ..db.models import User
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1", tags=["management"])
+
+
+def _reject_during_shutdown_window(db: Session = Depends(get_db)) -> None:
+    blackout = get_active_blackout(db, datetime.now())
+    if blackout:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=blackout_message(blackout)
+        )
 
 @router.get("/health", response_model=HealthCheckResponse)
 async def health_check(
@@ -129,16 +141,16 @@ async def get_model_status(
             detail=f"Failed to get model status: {str(e)}"
         )
 
-@router.get("/gpu/status", response_model=AllGpuStatus)
+@router.get("/gpu/status", response_model=Dict[str, GpuInstanceStatus])
 async def get_all_gpu_statuses(
     lifecycle: ModelLifecycleManager = Depends(get_lifecycle_manager),
     current_user: User = Depends(get_current_user)
 ):
     """
-    Get the status of all GPUs.
+    Get the status of every loaded model instance.
     
     Returns:
-        AllGpuStatus with all GPU statuses
+        Dictionary keyed by instance key ("gpu_id:model_id")
     """
     try:
         return await lifecycle.get_all_gpu_statuses()
@@ -171,15 +183,15 @@ async def get_gpu_status(
         else:
             gpu_param = int(gpu_id)
         
-        status = await lifecycle.get_gpu_status(gpu_param)
+        gpu_status = await lifecycle.get_gpu_status(gpu_param)
         
-        if status is None:
+        if gpu_status is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"No model loaded on GPU {gpu_id}"
             )
         
-        return status
+        return gpu_status
     except ValueError:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -194,7 +206,8 @@ async def get_gpu_status(
             detail=f"Failed to get GPU status: {str(e)}"
         )
 
-@router.post("/models/load", response_model=LoadModelResponse)
+@router.post("/models/load", response_model=LoadModelResponse,
+             dependencies=[Depends(_reject_during_shutdown_window)])
 async def load_model(
     request: LoadModelRequest,
     lifecycle: ModelLifecycleManager = Depends(get_lifecycle_manager),
@@ -258,7 +271,8 @@ async def unload_model(
             detail=f"Failed to unload model: {str(e)}"
         )
 
-@router.post("/models/switch", response_model=SwitchModelResponse)
+@router.post("/models/switch", response_model=SwitchModelResponse,
+             dependencies=[Depends(_reject_during_shutdown_window)])
 async def switch_model(
     request: SwitchModelRequest,
     lifecycle: ModelLifecycleManager = Depends(get_lifecycle_manager),

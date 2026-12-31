@@ -15,12 +15,19 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
-from ..api.dependencies import get_lifecycle_manager
+from ..api.dependencies import get_lifecycle_manager, get_window_scheduler
 from ..auth.dependencies import get_current_user_from_session, get_optional_user_from_session
 from ..auth.service import AuthService
 from ..auth.utils import get_client_ip
 from ..core.lifecycle import ModelLifecycleManager
-from ..core.scheduler import next_occurrence_start, recurring_occurrence_end
+from ..core.scheduler import (
+    WindowConflictError,
+    blackout_message,
+    get_active_blackout,
+    next_occurrence_start,
+    recurring_occurrence_end,
+    reenable_fields,
+)
 from ..db.base import get_db
 from ..db.models import User
 from ..models.schedule import CreateWindowRequest, check_future_window, snapshot_count
@@ -120,9 +127,14 @@ async def login_submit(
     
     # Determine redirect URL - use next parameter if valid, otherwise dashboard
     redirect_url = "/dashboard"
-    if next and next.startswith("/") and not next.startswith("//"):
-        # Only allow relative URLs starting with / but not //
-        # This prevents open redirect vulnerabilities
+    if (
+        next
+        and next.startswith("/")
+        and not next.startswith("//")
+        and "\\" not in next
+        and not any(ord(c) < 32 for c in next)
+    ):
+        # Only allow same-site relative paths; browsers treat "/\" like "//"
         redirect_url = next
     
     # Set session cookie
@@ -131,7 +143,7 @@ async def login_submit(
         key="session_id",
         value=login_response.session_id,
         httponly=True,
-        max_age=3600,  # 1 hour
+        max_age=auth_service.session_timeout,
         samesite="lax"
     )
     
@@ -155,6 +167,39 @@ async def logout(
     response = RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
     response.delete_cookie(key="session_id")
     return response
+
+
+def _blackout_state(blackout, lifecycle_manager) -> str:
+    """Fingerprint of what a shutdown window shows; the dashboard reloads when it changes."""
+    if not blackout:
+        return ""
+    instances = ",".join(sorted(str(k) for k in getattr(lifecycle_manager, "gpu_instances", None) or {}))
+    return f"{blackout['end']:%Y-%m-%dT%H:%M}|{blackout['restoring']}|{instances}"
+
+
+def _window_context(db, user, lifecycle_manager) -> dict:
+    """Shutdown-window values every dashboard render needs."""
+    now = datetime.now()
+    blackout = get_active_blackout(db, now)
+    return {
+        "upcoming_windows": _upcoming_windows(db, now) if user.is_root() else None,
+        "blackout": blackout,
+        "blackout_state": _blackout_state(blackout, lifecycle_manager),
+        "can_manage_windows": user.is_root(),
+    }
+
+
+@router.get("/dashboard/blackout", include_in_schema=False)
+async def dashboard_blackout_state(
+    user: Optional[User] = Depends(get_optional_user_from_session),
+    lifecycle_manager: ModelLifecycleManager = Depends(get_lifecycle_manager),
+    db: Session = Depends(get_db)
+):
+    """Cheap poll used by the dashboard to notice a window starting or ending."""
+    if user is None:
+        return {"state": None}
+    blackout = get_active_blackout(db, datetime.now())
+    return {"state": _blackout_state(blackout, lifecycle_manager)}
 
 
 @router.get("/dashboard", response_class=HTMLResponse, include_in_schema=False)
@@ -184,8 +229,6 @@ async def dashboard(
     available_models = lifecycle_manager.config_manager.models.models
     model_memory_estimates = lifecycle_manager.get_model_memory_estimates()
 
-    upcoming_windows = _upcoming_windows(db, datetime.now()) if user.is_admin() else None
-
     return templates.TemplateResponse(
         "dashboard.html",
         {
@@ -196,7 +239,7 @@ async def dashboard(
             "hardware_gpu_status": hardware_gpu_status,
             "available_models": available_models,
             "model_memory_estimates": model_memory_estimates,
-            "upcoming_windows": upcoming_windows,
+            **_window_context(db, user, lifecycle_manager),
             "active_page": "dashboard"
         }
     )
@@ -208,10 +251,15 @@ async def load_model_ui(
     selected_model: str = Form(...),
     gpu_id: str = Form("0"),  # GPU ID from form (comma-separated: "0", "1", or "0,1")
     user: User = Depends(get_current_user_from_session),
-    lifecycle_manager: ModelLifecycleManager = Depends(get_lifecycle_manager)
+    lifecycle_manager: ModelLifecycleManager = Depends(get_lifecycle_manager),
+    db: Session = Depends(get_db)
 ):
     """Load a model on specified GPU(s) (HTMX endpoint)."""
     try:
+        blackout = get_active_blackout(db, datetime.now())
+        if blackout:
+            raise Exception(blackout_message(blackout))
+
         # Load model on specified GPU
         # Memory sufficiency is checked inside lifecycle_manager.load_model()
         result = await lifecycle_manager.load_model(selected_model, gpu_id)
@@ -232,6 +280,7 @@ async def load_model_ui(
                 "hardware_gpu_status": hardware_gpu_status,
                 "available_models": available_models,
                 "model_memory_estimates": model_memory_estimates,
+                **_window_context(db, user, lifecycle_manager),
                 "message": result.message,
                 "message_type": "success"
             }
@@ -255,6 +304,7 @@ async def load_model_ui(
                 "hardware_gpu_status": hardware_gpu_status,
                 "available_models": available_models,
                 "model_memory_estimates": model_memory_estimates,
+                **_window_context(db, user, lifecycle_manager),
                 "message": f"Failed to load model: {str(e)}",
                 "message_type": "error",
                 "server_logs": server_logs
@@ -268,7 +318,8 @@ async def unload_model_ui(
     instance_key: str = Form(None),
     gpu_id: str = Form(None),
     user: User = Depends(get_current_user_from_session),
-    lifecycle_manager: ModelLifecycleManager = Depends(get_lifecycle_manager)
+    lifecycle_manager: ModelLifecycleManager = Depends(get_lifecycle_manager),
+    db: Session = Depends(get_db)
 ):
     """Unload model from specified GPU(s) (HTMX endpoint)."""
     unload_key = instance_key or gpu_id
@@ -293,6 +344,7 @@ async def unload_model_ui(
                 "hardware_gpu_status": hardware_gpu_status,
                 "available_models": available_models,
                 "model_memory_estimates": model_memory_estimates,
+                **_window_context(db, user, lifecycle_manager),
                 "message": f"Successfully unloaded model ({unload_key})",
                 "message_type": "success"
             }
@@ -312,6 +364,7 @@ async def unload_model_ui(
                 "hardware_gpu_status": hardware_gpu_status,
                 "available_models": available_models,
                 "model_memory_estimates": model_memory_estimates,
+                **_window_context(db, user, lifecycle_manager),
                 "message": f"Failed to unload model ({unload_key}): {str(e)}",
                 "message_type": "error"
             }
@@ -359,8 +412,6 @@ async def refresh_dashboard(
     available_models = lifecycle_manager.config_manager.models.models
     model_memory_estimates = lifecycle_manager.get_model_memory_estimates()
 
-    upcoming_windows = _upcoming_windows(db, datetime.now()) if (user and user.is_admin()) else None
-
     return templates.TemplateResponse(
         "partials/dashboard_content.html",
         {
@@ -370,7 +421,7 @@ async def refresh_dashboard(
             "hardware_gpu_status": hardware_gpu_status,
             "available_models": available_models,
             "model_memory_estimates": model_memory_estimates,
-            "upcoming_windows": upcoming_windows
+            **_window_context(db, user, lifecycle_manager)
         }
     )
 
@@ -379,10 +430,14 @@ async def switch_model_ui(
     request: Request,
     selected_model: str = Form(...),
     user: User = Depends(get_current_user_from_session),
-    lifecycle_manager: ModelLifecycleManager = Depends(get_lifecycle_manager)
+    lifecycle_manager: ModelLifecycleManager = Depends(get_lifecycle_manager),
+    db: Session = Depends(get_db)
 ):
     """Switch to a different model (HTMX endpoint)."""
     try:
+        blackout = get_active_blackout(db, datetime.now())
+        if blackout:
+            raise Exception(blackout_message(blackout))
         result = await lifecycle_manager.switch_model(selected_model)
         status_info = await lifecycle_manager.get_status()
         
@@ -434,69 +489,76 @@ async def tokens_page(
 @router.post("/tokens/create", include_in_schema=False)
 async def create_token_ui(
     request: Request,
-    token_name: str = Form(...),
+    token_name: str = Form(""),
     token_value: Optional[str] = Form(None),
     expires_days: Optional[str] = Form(None),
     user: User = Depends(get_current_user_from_session),
     db: Session = Depends(get_db)
 ):
     """Create a new API token (HTMX endpoint)."""
+    import hashlib
+
     from ..db import crud
-    
+
+    def render(message, message_type, new_token=None):
+        return templates.TemplateResponse(
+            "partials/token_list.html",
+            {
+                "request": request,
+                "tokens": crud.get_user_api_tokens(db, user.id),
+                "new_token": new_token,
+                "message": message,
+                "message_type": message_type,
+            },
+        )
+
+    token_name = token_name.strip()
+    if not token_name:
+        return render("Token name is required.", "error")
+    if len(token_name) > 100:
+        return render("Token name must be at most 100 characters.", "error")
+
+    expires_days_int = None
+    if expires_days and expires_days.strip():
+        try:
+            expires_days_int = int(expires_days)
+        except ValueError:
+            return render("Invalid expiry days: must be a whole number.", "error")
+        if expires_days_int <= 0 or expires_days_int > 365:
+            return render("Invalid expiry days: must be between 1 and 365.", "error")
+
+    custom_token = None
+    if token_value and token_value.strip():
+        custom_token = token_value.strip()
+        if len(custom_token) < 8 or len(custom_token) > 256:
+            return render("Token value must be 8-256 characters long.", "error")
+        digest = hashlib.sha256(custom_token.encode()).hexdigest()
+        if crud.get_api_token_by_hash(db, digest) is not None:
+            return render("This token value is already in use. Choose another.", "error")
+
     try:
-        # Convert expires_days to int if provided and not empty
-        expires_days_int = None
-        if expires_days and expires_days.strip():
-            try:
-                expires_days_int = int(expires_days)
-                if expires_days_int <= 0 or expires_days_int > 365:
-                    raise ValueError("Expiry days must be between 1 and 365")
-            except ValueError as e:
-                tokens = crud.get_user_api_tokens(db, user.id)
-                return templates.TemplateResponse(
-                    "partials/token_list.html",
-                    {
-                        "request": request,
-                        "tokens": tokens,
-                        "message": f"Invalid expiry days: {str(e)}",
-                        "message_type": "error"
-                    }
-                )
-        
-        # Get custom token value if provided
-        custom_token = None
-        if token_value and token_value.strip():
-            custom_token = token_value.strip()
-        
-        # Create token
         token_obj, plain_token = crud.create_api_token(
             db, user.id, token_name, expires_days_int, custom_token
         )
-        
-        # Get updated token list
-        tokens = crud.get_user_api_tokens(db, user.id)
-        
-        return templates.TemplateResponse(
-            "partials/token_list.html",
-            {
-                "request": request,
-                "tokens": tokens,
-                "new_token": plain_token,
-                "message": f"Token '{token_name}' created successfully. Please copy it now, it won't be shown again!",
-                "message_type": "success"
-            }
+        crud.create_audit_log(
+            db,
+            action="create_token",
+            success=True,
+            user_id=user.id,
+            resource=str(token_obj.id),
+            ip_address=get_client_ip(request),
+            details=f"token name: {token_name}",
         )
-    except Exception as e:
-        tokens = crud.get_user_api_tokens(db, user.id)
-        return templates.TemplateResponse(
-            "partials/token_list.html",
-            {
-                "request": request,
-                "tokens": tokens,
-                "message": f"Failed to create token: {str(e)}",
-                "message_type": "error"
-            }
-        )
+    except Exception:
+        db.rollback()
+        logger.exception("Failed to create API token")
+        return render("Failed to create token.", "error")
+
+    return render(
+        f"Token '{token_name}' created successfully. Copy it now, it won't be shown again!",
+        "success",
+        plain_token,
+    )
 
 
 @router.delete("/tokens/{token_id}", include_in_schema=False)
@@ -517,6 +579,14 @@ async def delete_token_ui(
         
         # Delete token
         crud.delete_api_token(db, token)
+        crud.create_audit_log(
+            db,
+            action="delete_token",
+            success=True,
+            user_id=user.id,
+            resource=str(token_id),
+            ip_address=get_client_ip(request),
+        )
         
         # Get updated token list
         tokens = crud.get_user_api_tokens(db, user.id)
@@ -531,13 +601,15 @@ async def delete_token_ui(
             }
         )
     except Exception as e:
+        db.rollback()
         tokens = crud.get_user_api_tokens(db, user.id)
+        message = e.detail if isinstance(e, HTTPException) else "Failed to delete token."
         return templates.TemplateResponse(
             "partials/token_list.html",
             {
                 "request": request,
                 "tokens": tokens,
-                "message": f"Failed to delete token: {str(e)}",
+                "message": message,
                 "message_type": "error"
             }
         )
@@ -627,9 +699,9 @@ _WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Satur
 
 
 def _require_admin_web(user: User) -> None:
-    """Raise 403 if the current user is not an admin."""
-    if not user.is_admin():
-        raise HTTPException(status_code=403, detail="Admin privileges required")
+    """Raise 403 if the current user is not root (schedule configuration)."""
+    if not user.is_root():
+        raise HTTPException(status_code=403, detail="Root privileges required")
 
 
 def _window_fields(row) -> dict:
@@ -648,6 +720,8 @@ def _next_fire(row, now):
     """Compute the next firing datetime shown for a window row (or None)."""
     try:
         if row.status == "pending":
+            if not row.enabled:
+                return None
             return next_occurrence_start(_window_fields(row), now)
         if row.status == "active":
             if row.recurrence == "none":
@@ -677,7 +751,7 @@ def _window_display(row, now) -> dict:
         window_desc = f"{row.start_time}–{row.end_time} every {day}"
     return {
         "id": row.id,
-        "name": row.name or f"Window #{row.id}",
+        "name": row.name or f"Shutdown period #{row.id}",
         "recurrence": recurrence,
         "recurrence_label": recurrence_label,
         "window_desc": window_desc,
@@ -837,7 +911,7 @@ async def create_window_ui(
         data = _fetch_windows(db, now)
         return templates.TemplateResponse(
             "partials/window_list.html",
-            {"request": request, "user": user, "message": "A window with the same name, recurrence and times already exists", "message_type": "error", **data},
+            {"request": request, "user": user, "message": "A shutdown period with the same name, recurrence and times already exists", "message_type": "error", **data},
         )
 
     row = crud.create_window(
@@ -865,7 +939,15 @@ async def create_window_ui(
     data = _fetch_windows(db, now)
     return templates.TemplateResponse(
         "partials/window_list.html",
-        {"request": request, "user": user, "message": f"Window '{row.name or row.id}' created", "message_type": "success", **data},
+        {"request": request, "user": user, "message": f"Shutdown period '{row.name or row.id}' created", "message_type": "success", **data},
+    )
+
+
+def _windows_response(request, user, db, now, msg, msg_type):
+    data = _fetch_windows(db, now)
+    return templates.TemplateResponse(
+        "partials/window_list.html",
+        {"request": request, "user": user, "message": msg, "message_type": msg_type, **data},
     )
 
 
@@ -876,31 +958,131 @@ async def cancel_window_ui(
     user: User = Depends(get_current_user_from_session),
     db: Session = Depends(get_db),
 ):
-    """Cancel a window (HTMX endpoint, admin-only)."""
+    """Cancel a pending or active window (HTMX endpoint, admin-only)."""
     _require_admin_web(user)
     from ..db import crud
 
     now = datetime.now()
     row = crud.get_window(db, window_id)
     if row is None:
-        msg, msg_type = "Window not found", "error"
-    elif row.status != "pending":
-        msg, msg_type = f"Window is {row.status} and cannot be cancelled", "error"
+        return _windows_response(request, user, db, now, "Shutdown period not found", "error")
+    label = row.name or row.id
+    user_id = user.id if user else None
+
+    if row.status == "active":
+        try:
+            result = await get_window_scheduler().cancel_active(db, window_id)
+        except HTTPException as exc:
+            return _windows_response(request, user, db, now, str(exc.detail), "error")
+        except (LookupError, WindowConflictError) as exc:
+            return _windows_response(request, user, db, now, str(exc), "error")
+        errors = result["errors"]
+        crud.create_audit_log(
+            db,
+            action="window_cancel",
+            success=not errors,
+            user_id=user_id,
+            resource=str(window_id),
+            details=f"active window '{label}' cancelled (web)"
+                    + (f"; {len(errors)} reload(s) failed: {'; '.join(errors)}" if errors else ""),
+            ip_address=get_client_ip(request),
+        )
+        if errors:
+            return _windows_response(
+                request, user, db, now,
+                f"Shutdown period '{label}' cancelled, but {len(errors)} model(s) failed to reload: "
+                + "; ".join(errors),
+                "error",
+            )
+        return _windows_response(request, user, db, now, f"Shutdown period '{label}' cancelled", "success")
+
+    if row.status != "pending":
+        msg, msg_type = f"Shutdown period is {row.status} and cannot be cancelled", "error"
     else:
         crud.update_window_state(db, row, status="cancelled", enabled=False, active_snapshot=None)
         crud.create_audit_log(
             db,
             action="window_cancel",
             success=True,
-            user_id=user.id if user else None,
+            user_id=user_id,
             resource=str(row.id),
-            details=f"window '{row.name or row.id}' cancelled (web)",
+            details=f"window '{label}' cancelled (web)",
             ip_address=get_client_ip(request),
         )
-        msg, msg_type = f"Window '{row.name or row.id}' cancelled", "success"
-    data = _fetch_windows(db, now)
-    return templates.TemplateResponse(
-        "partials/window_list.html",
-        {"request": request, "user": user, "message": msg, "message_type": msg_type, **data},
+        msg, msg_type = f"Shutdown period '{label}' cancelled", "success"
+    return _windows_response(request, user, db, now, msg, msg_type)
+
+
+@router.post("/windows/{window_id}/toggle", include_in_schema=False)
+async def toggle_window_ui(
+    request: Request,
+    window_id: int,
+    user: User = Depends(get_current_user_from_session),
+    db: Session = Depends(get_db),
+):
+    """Enable/disable a pending window (HTMX endpoint, admin-only)."""
+    _require_admin_web(user)
+    from ..db import crud
+
+    now = datetime.now()
+    row = crud.get_window(db, window_id)
+    if row is None:
+        return _windows_response(request, user, db, now, "Shutdown period not found", "error")
+    if row.status != "pending":
+        return _windows_response(
+            request, user, db, now, f"Shutdown period is {row.status} and cannot be toggled", "error"
+        )
+    label = row.name or row.id
+    if row.enabled:
+        fields = {"enabled": False}
+    else:
+        try:
+            fields = reenable_fields(row, now)
+        except ValueError as exc:
+            return _windows_response(request, user, db, now, str(exc), "error")
+    crud.update_window(db, row, **fields)
+    state = "enabled" if row.enabled else "disabled"
+    crud.create_audit_log(
+        db,
+        action=f"window_{'enable' if row.enabled else 'disable'}",
+        success=True,
+        user_id=user.id if user else None,
+        resource=str(row.id),
+        details=f"window '{label}' {state} (web)",
+        ip_address=get_client_ip(request),
     )
+    return _windows_response(request, user, db, now, f"Shutdown period '{label}' {state}", "success")
+
+
+@router.delete("/windows/{window_id}/purge", include_in_schema=False)
+async def delete_window_ui(
+    request: Request,
+    window_id: int,
+    user: User = Depends(get_current_user_from_session),
+    db: Session = Depends(get_db),
+):
+    """Permanently delete a non-active window (HTMX endpoint, admin-only)."""
+    _require_admin_web(user)
+    from ..db import crud
+
+    now = datetime.now()
+    row = crud.get_window(db, window_id)
+    if row is None:
+        return _windows_response(request, user, db, now, "Shutdown period not found", "error")
+    if row.status == "active":
+        return _windows_response(
+            request, user, db, now, "Shutdown period is active; cancel it before deleting", "error"
+        )
+    label = row.name or row.id
+    crud.delete_window(db, window_id)
+    crud.create_audit_log(
+        db,
+        action="window_delete",
+        success=True,
+        user_id=user.id if user else None,
+        resource=str(window_id),
+        details=f"window '{label}' deleted (web)",
+        ip_address=get_client_ip(request),
+    )
+    return _windows_response(request, user, db, now, f"Shutdown period '{label}' deleted", "success")
 

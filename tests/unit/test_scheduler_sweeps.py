@@ -1,4 +1,5 @@
 """Unit tests for the WindowScheduler shutdown/reload sweeps."""
+import asyncio
 from datetime import date, datetime
 
 from llamacontroller.core.scheduler import WindowScheduler
@@ -84,6 +85,29 @@ async def test_shutdown_sweep_captures_all_loaded_instances(session_factory, db_
     assert fake_lifecycle.unload_calls == ["0:llama-3", "1:qwen-7b"]
     # model instances are gone
     assert len(fake_lifecycle.gpu_instances) == 0
+
+
+async def test_shutdown_sweep_waits_for_in_flight_load(
+        session_factory, db_session, fake_lifecycle, frozen_clock):
+    _make_pending_window(db_session)
+    frozen_clock.set(datetime(2026, 12, 16, 10, 30, 0))
+    fake_lifecycle.loading_keys = {"1:qwen-7b"}
+    sched = _scheduler(session_factory, fake_lifecycle, frozen_clock)
+    sched.load_wait_interval = 0.01
+
+    sweep = asyncio.create_task(sched.tick())
+    await asyncio.sleep(0.05)
+    assert not sweep.done()
+    fake_lifecycle.add_loaded("1", "qwen-7b")
+    fake_lifecycle.loading_keys = set()
+    await sweep
+    db_session.expire_all()
+
+    assert fake_lifecycle.unload_calls == ["1:qwen-7b"]
+    window = crud.list_windows(db_session)[0]
+    assert deserialize_snapshot(window.active_snapshot) == [
+        {"gpu_id": "1", "model_id": "qwen-7b"}
+    ]
 
 
 async def test_shutdown_sweep_partial_failure_excluded_from_snapshot(
@@ -312,3 +336,115 @@ async def test_failing_sweeps_are_isolated_per_window(
     assert window_a.consecutive_failures == 1
     assert window_b.status == "pending"
     assert window_b.consecutive_failures == 0
+
+
+# ---------------------------------------------------------------------------
+# Cancel active window
+# ---------------------------------------------------------------------------
+
+async def test_cancel_active_reloads_snapshot_skipping_running(
+        session_factory, db_session, fake_lifecycle, frozen_clock):
+    fake_lifecycle.add_loaded("1", "qwen-7b")  # already running -> skipped
+    row = _make_active_window(db_session, [
+        {"gpu_id": "0", "model_id": "llama-3"},
+        {"gpu_id": "1", "model_id": "qwen-7b"},
+    ])
+    sched = _scheduler(session_factory, fake_lifecycle, frozen_clock)
+
+    result = await sched.cancel_active(db_session, row.id)
+
+    assert fake_lifecycle.load_calls == [("llama-3", "0")]
+    assert result["reloaded"] == 1 and result["errors"] == []
+    db_session.expire_all()
+    row = crud.get_window(db_session, row.id)
+    assert (row.status, row.enabled, row.active_snapshot) == ("cancelled", False, None)
+
+
+async def test_cancel_active_load_failure_stays_cancelled(
+        session_factory, db_session, fake_lifecycle, frozen_clock):
+    fake_lifecycle.fail_loads.add("0:llama-3")
+    row = _make_active_window(db_session, [{"gpu_id": "0", "model_id": "llama-3"}])
+    sched = _scheduler(session_factory, fake_lifecycle, frozen_clock)
+
+    result = await sched.cancel_active(db_session, row.id)
+
+    assert len(result["errors"]) == 1
+    db_session.expire_all()
+    row = crud.get_window(db_session, row.id)
+    assert row.status == "cancelled"
+    assert "llama-3" in row.last_error
+
+
+async def test_cancel_active_hands_snapshot_to_other_active_window(
+        session_factory, db_session, fake_lifecycle, frozen_clock):
+    first = _make_active_window(db_session, [{"gpu_id": "0", "model_id": "llama-3"}])
+    other = _make_active_window(db_session, [{"gpu_id": "1", "model_id": "qwen-7b"}],
+                                name="other")
+    sched = _scheduler(session_factory, fake_lifecycle, frozen_clock)
+
+    result = await sched.cancel_active(db_session, first.id)
+
+    assert result["moved"] is True
+    assert fake_lifecycle.load_calls == []
+    db_session.expire_all()
+    snap = deserialize_snapshot(crud.get_window(db_session, other.id).active_snapshot)
+    assert {"gpu_id": "0", "model_id": "llama-3"} in snap
+    assert len(snap) == 2
+
+
+async def test_cancel_active_rejects_non_active(session_factory, db_session,
+                                               fake_lifecycle, frozen_clock):
+    import pytest
+    from llamacontroller.core.scheduler import WindowConflictError
+
+    row = _make_pending_window(db_session)
+    sched = _scheduler(session_factory, fake_lifecycle, frozen_clock)
+    with pytest.raises(WindowConflictError):
+        await sched.cancel_active(db_session, row.id)
+    with pytest.raises(LookupError):
+        await sched.cancel_active(db_session, 999)
+
+
+async def test_cancel_waits_for_running_sweep_and_tick_skips_cancelled(
+        session_factory, db_session, fake_lifecycle, frozen_clock):
+    import asyncio
+
+    row = _make_active_window(db_session, [{"gpu_id": "0", "model_id": "llama-3"}])
+    frozen_clock.set(datetime(2026, 12, 16, 12, 0, 0))  # past the 11:00 end
+    sched = _scheduler(session_factory, fake_lifecycle, frozen_clock)
+
+    async with sched._lock:  # simulate a sweep in progress
+        task = asyncio.ensure_future(sched.cancel_active(db_session, row.id))
+        await asyncio.sleep(0.05)
+        assert not task.done()
+    await task
+
+    await sched.tick()  # cancelled window must not be reloaded/modified again
+    assert fake_lifecycle.load_calls == [("llama-3", "0")]
+    db_session.expire_all()
+    assert crud.get_window(db_session, row.id).status == "cancelled"
+
+
+async def test_tick_skips_window_disabled_after_listing(
+        session_factory, db_session, fake_lifecycle, frozen_clock):
+    fake_lifecycle.add_loaded("0", "llama-3")
+    first = _make_pending_window(db_session, name="a")
+    second = _make_pending_window(db_session, name="b", start_time="09:30")
+    frozen_clock.set(datetime(2026, 12, 16, 10, 30, 0))
+    sched = _scheduler(session_factory, fake_lifecycle, frozen_clock)
+
+    # disable both from a separate session right after the tick reads its list
+    original = sched._evaluate
+
+    async def evaluate(db, window, now):
+        for w in (first, second):
+            if w.id != window.id:
+                with session_factory() as other:
+                    crud.update_window(other, crud.get_window(other, w.id), enabled=False)
+        await original(db, window, now)
+
+    sched._evaluate = evaluate
+    await sched.tick()
+    db_session.expire_all()
+    statuses = sorted(w.status for w in crud.list_windows(db_session))
+    assert statuses == ["active", "pending"]  # only the first-evaluated one fired

@@ -27,11 +27,12 @@ class _FakeDashboardLifecycle:
         return {}
 
 
-# 401: unauthenticated
+# unauthenticated: redirected to the login page (like the other web pages)
 def test_windows_page_unauthenticated(web_client):
     with web_client(None) as client:
-        resp = client.get("/windows")
-        assert resp.status_code == 401
+        resp = client.get("/windows", follow_redirects=False)
+        assert resp.status_code == 302
+        assert resp.headers["location"].startswith("/login")
 
 
 # 403: non-admin
@@ -41,11 +42,19 @@ def test_windows_page_non_admin(web_client, non_admin_user):
         assert resp.status_code == 403
 
 
-def test_windows_page_admin(web_client, admin_user):
+def test_windows_page_admin_forbidden(web_client, admin_user):
     with web_client(admin_user) as client:
+        assert client.get("/windows").status_code == 403
+        resp = client.get("/")
+        assert resp.status_code == 200
+        assert "href=\"/windows\"" not in resp.text
+
+
+def test_windows_page_admin(web_client, root_user):
+    with web_client(root_user) as client:
         resp = client.get("/windows")
         assert resp.status_code == 200
-        assert "Scheduled Shutdown Windows" in resp.text
+        assert "Schedule Shutdown Period" in resp.text
         assert "Pending (" in resp.text
         assert "href=\"/windows\"" in resp.text  # admin nav link
         assert "hx-swap-oob" not in resp.text  # would duplicate the header ids
@@ -58,8 +67,8 @@ def test_windows_nav_link_non_admin(web_client, non_admin_user):
 
 
 # Create a recurring window via the form
-def test_create_daily_window_via_form(web_client, admin_user, db_session):
-    with web_client(admin_user) as client:
+def test_create_daily_window_via_form(web_client, root_user, db_session):
+    with web_client(root_user) as client:
         resp = client.post("/windows", data={
             "name": "quiet hours",
             "recurrence": "daily",
@@ -76,14 +85,14 @@ def test_create_daily_window_via_form(web_client, admin_user, db_session):
 
 
 # One-shot creation via the form
-def test_create_one_shot_window_via_form(web_client, admin_user, db_session):
+def test_create_one_shot_window_via_form(web_client, root_user, db_session):
     start = datetime.now() + timedelta(days=1)
     end = datetime.now() + timedelta(days=2)
 
     def _dt_local(dt):
         return dt.strftime("%Y-%m-%dT%H:%M")
 
-    with web_client(admin_user) as client:
+    with web_client(root_user) as client:
         resp = client.post("/windows", data={
             "name": "one-shot test",
             "recurrence": "none",
@@ -97,8 +106,8 @@ def test_create_one_shot_window_via_form(web_client, admin_user, db_session):
 
 
 # Invalid form (same start/end time) -> error message in the partial
-def test_create_invalid_window_shows_error(web_client, admin_user):
-    with web_client(admin_user) as client:
+def test_create_invalid_window_shows_error(web_client, root_user):
+    with web_client(root_user) as client:
         resp = client.post("/windows", data={
             "recurrence": "daily",
             "start_time": "18:00",
@@ -109,8 +118,8 @@ def test_create_invalid_window_shows_error(web_client, admin_user):
 
 
 # Duplicate creation -> error message
-def test_create_duplicate_window_shows_error(web_client, admin_user):
-    with web_client(admin_user) as client:
+def test_create_duplicate_window_shows_error(web_client, root_user):
+    with web_client(root_user) as client:
         data = {"recurrence": "daily", "start_time": "18:00", "end_time": "20:00"}
         assert "created" in client.post("/windows", data=data).text.lower()
         resp = client.post("/windows", data=data)
@@ -119,8 +128,8 @@ def test_create_duplicate_window_shows_error(web_client, admin_user):
 
 
 # Cancel via HTMX
-def test_cancel_window_via_htmx(web_client, admin_user, db_session):
-    with web_client(admin_user) as client:
+def test_cancel_window_via_htmx(web_client, root_user, db_session):
+    with web_client(root_user) as client:
         resp = client.post("/windows", data={
             "recurrence": "daily", "start_time": "18:00", "end_time": "20:00",
         })
@@ -134,15 +143,15 @@ def test_cancel_window_via_htmx(web_client, admin_user, db_session):
         assert crud.get_window(db_session, row.id).status == "cancelled"
 
 
-def test_cancel_unknown_window_shows_error(web_client, admin_user):
-    with web_client(admin_user) as client:
+def test_cancel_unknown_window_shows_error(web_client, root_user):
+    with web_client(root_user) as client:
         resp = client.delete("/windows/999")
         assert resp.status_code == 200
         assert "not found" in resp.text.lower()
 
 
-def test_cancel_cancelled_window_shows_error(web_client, admin_user, db_session):
-    with web_client(admin_user) as client:
+def test_cancel_cancelled_window_shows_error(web_client, root_user, db_session):
+    with web_client(root_user) as client:
         resp = client.post("/windows", data={"recurrence": "daily", "start_time": "18:00", "end_time": "20:00"})
         db_session.expire_all()
         row = crud.list_windows(db_session)[0]
@@ -152,20 +161,101 @@ def test_cancel_cancelled_window_shows_error(web_client, admin_user, db_session)
         assert "cannot be cancelled" in resp.text.lower()
 
 
+def _daily_row(db_session, **kw):
+    fields = dict(name="quiet", recurrence="daily", start_time="18:00",
+                  end_time="20:00", created_by="admin")
+    fields.update(kw)
+    return crud.create_window(db_session, **fields)
+
+
+def test_toggle_window_via_htmx(web_client, root_user, db_session):
+    row = _daily_row(db_session)
+    with web_client(root_user) as client:
+        resp = client.post(f"/windows/{row.id}/toggle")
+        assert resp.status_code == 200 and "disabled" in resp.text.lower()
+        db_session.expire_all()
+        assert crud.get_window(db_session, row.id).enabled is False
+        client.post(f"/windows/{row.id}/toggle")
+        db_session.expire_all()
+        assert crud.get_window(db_session, row.id).enabled is True
+
+
+def test_toggle_active_window_refused(web_client, root_user, db_session):
+    row = _daily_row(db_session, status="active")
+    with web_client(root_user) as client:
+        resp = client.post(f"/windows/{row.id}/toggle")
+        assert "cannot be toggled" in resp.text.lower()
+        db_session.expire_all()
+        assert crud.get_window(db_session, row.id).enabled is True
+
+
+def test_reenable_passed_one_shot_shows_error(web_client, root_user, db_session):
+    row = crud.create_window(
+        db_session, name="o", recurrence="none", enabled=False, created_by="admin",
+        start_at=datetime.now() - timedelta(hours=1), end_at=datetime.now() + timedelta(hours=1),
+    )
+    with web_client(root_user) as client:
+        resp = client.post(f"/windows/{row.id}/toggle")
+        assert "cannot be re-enabled" in resp.text
+        db_session.expire_all()
+        assert crud.get_window(db_session, row.id).enabled is False
+
+
+def test_purge_window_via_htmx(web_client, root_user, db_session):
+    cancelled = _daily_row(db_session, status="cancelled", enabled=False)
+    active = _daily_row(db_session, name="act", status="active")
+    with web_client(root_user) as client:
+        resp = client.delete(f"/windows/{cancelled.id}/purge")
+        assert resp.status_code == 200 and "deleted" in resp.text.lower()
+        db_session.expire_all()
+        assert crud.get_window(db_session, cancelled.id) is None
+        resp = client.delete(f"/windows/{active.id}/purge")
+        assert "cancel it before deleting" in resp.text
+        db_session.expire_all()
+        assert crud.get_window(db_session, active.id) is not None
+
+
+def test_toggle_and_purge_non_admin_forbidden(web_client, non_admin_user):
+    with web_client(non_admin_user) as client:
+        assert client.post("/windows/1/toggle").status_code == 403
+        assert client.delete("/windows/1/purge").status_code == 403
+
+
+def test_cancel_active_window_via_htmx(web_client, root_user, db_session,
+                                       session_factory, fake_lifecycle, monkeypatch):
+    from llamacontroller.core.scheduler import WindowScheduler
+    from llamacontroller.models.schedule import serialize_snapshot
+
+    sched = WindowScheduler(session_factory, fake_lifecycle)
+    monkeypatch.setattr("llamacontroller.web.routes.get_window_scheduler", lambda: sched)
+    fake_lifecycle.fail_loads.add("0:qwen")
+    row = _daily_row(db_session, status="active")
+    crud.update_window_state(db_session, row, active_snapshot=serialize_snapshot([
+        {"gpu_id": "0", "model_id": "llama-3"}, {"gpu_id": "0", "model_id": "qwen"}]))
+    with web_client(root_user) as client:
+        resp = client.delete(f"/windows/{row.id}")
+        assert resp.status_code == 200
+        assert "failed to reload" in resp.text and "qwen" in resp.text
+        assert fake_lifecycle.load_calls == [("llama-3", "0"), ("qwen", "0")]
+        db_session.expire_all()
+        got = crud.get_window(db_session, row.id)
+        assert got.status == "cancelled" and "qwen" in got.last_error
+
+
 # Dashboard widget: admin sees it, non-admin doesn't
-def test_dashboard_widget_admin(web_client, admin_user, db_session):
+def test_dashboard_widget_admin(web_client, root_user, db_session):
     crud.create_window(
         db_session, name="quiet hours", recurrence="daily",
         weekday=None, start_time="18:00", end_time="20:00",
         start_at=None, end_at=None, enabled=True, status="pending",
         created_by="admin-test",
     )
-    with web_client(admin_user) as client:
+    with web_client(root_user) as client:
         fake = _FakeDashboardLifecycle()
         main_module.app.dependency_overrides[get_lifecycle_manager] = lambda: fake
         resp = client.get("/dashboard")
         assert resp.status_code == 200
-        assert "Upcoming Windows" in resp.text
+        assert "Upcoming Shutdown Periods" in resp.text
 
 
 def test_dashboard_widget_non_admin(web_client, non_admin_user, db_session):
@@ -180,4 +270,4 @@ def test_dashboard_widget_non_admin(web_client, non_admin_user, db_session):
         main_module.app.dependency_overrides[get_lifecycle_manager] = lambda: fake
         resp = client.get("/dashboard")
         assert resp.status_code == 200
-        assert "Upcoming Windows" not in resp.text
+        assert "Upcoming Shutdown Periods" not in resp.text

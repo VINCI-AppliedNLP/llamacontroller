@@ -140,6 +140,78 @@ def next_occurrence_start(fields: dict, now: datetime) -> Optional[datetime]:
     return None
 
 
+def get_active_blackout(db, now: datetime) -> Optional[dict]:
+    """Describe the shutdown window(s) currently holding the GPUs down, or None.
+
+    A window blocks from the moment it goes active until its reload step
+    finishes, so ``restoring`` is True once the end time has passed. Overlapping
+    windows are merged: earliest start, latest end.
+    """
+    spans = []
+    for window in crud.list_windows(db, status="active", enabled=True, limit=1000):
+        if window.recurrence == "none":
+            start, end = window.start_at, window.end_at
+        elif window.last_start_date is not None:
+            hour, minute = parse_hhmm(window.start_time)
+            start = _combine(window.last_start_date, hour, minute)
+            end = recurring_occurrence_end(
+                window.start_time, window.end_time, window.last_start_date
+            )
+        else:
+            continue
+        if start is None or end is None:
+            continue
+        spans.append((start, end, window.name or f"Window #{window.id}"))
+
+    if not spans:
+        return None
+    end = max(span[1] for span in spans)
+    return {
+        "names": ", ".join(span[2] for span in spans),
+        "start": min(span[0] for span in spans),
+        "end": end,
+        "seconds_remaining": max(0, int((end - now).total_seconds())),
+        "restoring": now >= end,
+    }
+
+
+def blackout_message(blackout: dict) -> str:
+    """Why a model load is being refused."""
+    return (
+        f"Model loading is disabled by the scheduled shutdown '{blackout['names']}' "
+        f"until {blackout['end']:%Y-%m-%d %H:%M} (server time)"
+    )
+
+
+def reenable_fields(window, now: datetime) -> dict:
+    """Fields to store when re-enabling a pending window.
+
+    An occurrence whose start already passed must not fire retroactively, so its
+    date is recorded in ``last_start_date`` (recurring). A one-shot whose start
+    has passed cannot be re-enabled (ValueError).
+    """
+    fields = {
+        "recurrence": window.recurrence,
+        "weekday": window.weekday,
+        "start_time": window.start_time,
+        "end_time": window.end_time,
+        "start_at": window.start_at,
+        "end_at": window.end_at,
+    }
+    if window.recurrence == "none":
+        if window.start_at is None or window.start_at <= now:
+            raise ValueError("window start time has passed and it cannot be re-enabled")
+        return {"enabled": True}
+    due = find_due_occurrence(fields, now, window.created_at, window.last_start_date)
+    if due is not None:
+        return {"enabled": True, "last_start_date": due.date()}
+    return {"enabled": True}
+
+
+class WindowConflictError(ValueError):
+    """The window is not in a state that allows the requested operation."""
+
+
 # ---------------------------------------------------------------------------
 # Scheduler
 # ---------------------------------------------------------------------------
@@ -191,7 +263,10 @@ class WindowScheduler:
         self.clock = clock or datetime.now
         self.poll_interval = poll_interval
         self.max_consecutive_failures = max_consecutive_failures
+        self.load_wait_interval = 0.5
         self._stopped = False
+        # serializes tick sweeps against manual cancel-active
+        self._lock = asyncio.Lock()
 
     # -- lifecycle helpers -----------------------------------------------
 
@@ -216,15 +291,80 @@ class WindowScheduler:
 
     async def tick(self):
         """Evaluate all enabled windows once."""
-        now = self.clock()
-        with self.session_factory() as db:
-            windows = crud.list_windows(db, enabled=True, limit=1000)
-            windows = [w for w in windows if w.status in ("pending", "active")]
-            for window in windows:
-                try:
-                    await self._evaluate(db, window, now)
-                except Exception:
-                    logger.exception("Window %s evaluation failed", window.id)
+        async with self._lock:
+            now = self.clock()
+            with self.session_factory() as db:
+                windows = crud.list_windows(db, enabled=True, limit=1000)
+                windows = [w for w in windows if w.status in ("pending", "active")]
+                for window in windows:
+                    try:
+                        # earlier awaits in this sweep (or a toggle/cancel) may
+                        # have changed the row since the list was read
+                        db.refresh(window)
+                        if not window.enabled or window.status not in ("pending", "active"):
+                            continue
+                        await self._evaluate(db, window, now)
+                    except Exception:
+                        logger.exception("Window %s evaluation failed", window.id)
+
+    async def cancel_active(self, db, window_id: int) -> dict:
+        """Cancel an active window and restore its models.
+
+        Returns ``{"window", "reloaded", "moved", "errors"}``. Raises
+        ``LookupError`` if unknown and ``WindowConflictError`` if not active.
+        Load failures do not block the cancel; they are kept in ``last_error``.
+        """
+        async with self._lock:
+            window = crud.get_window(db, window_id)
+            if window is None:
+                raise LookupError("window not found")
+            db.refresh(window)
+            if window.status != "active":
+                raise WindowConflictError(
+                    f"window is {window.status} and cannot be cancelled"
+                )
+
+            snapshot = deserialize_snapshot(window.active_snapshot)
+            others = [
+                w for w in crud.list_windows(db, status="active", limit=1000)
+                if w.id != window.id
+            ]
+            errors: List[str] = []
+            reloaded = 0
+            moved = False
+
+            if others:
+                # another window still holds the GPUs down: hand the models over
+                target = others[0]
+                merged = deserialize_snapshot(target.active_snapshot)
+                for inst in snapshot:
+                    if inst not in merged:
+                        merged.append(inst)
+                crud.update_window_state(
+                    db, target, active_snapshot=serialize_snapshot(merged)
+                )
+                moved = True
+            else:
+                gpu_instances = getattr(self.lifecycle, "gpu_instances", None) or {}
+                for inst in snapshot:
+                    key = f"{inst['gpu_id']}:{inst['model_id']}"
+                    if key in gpu_instances:
+                        continue
+                    try:
+                        await self.lifecycle.load_model(inst["model_id"], inst["gpu_id"])
+                        reloaded += 1
+                    except Exception as exc:
+                        errors.append(f"{key}: {exc}")
+
+            db.refresh(window)
+            crud.update_window_state(
+                db, window,
+                status="cancelled",
+                enabled=False,
+                active_snapshot=None,
+                last_error="; ".join(errors) if errors else None,
+            )
+            return {"window": window, "reloaded": reloaded, "moved": moved, "errors": errors}
 
     async def _evaluate(self, db, window, now):
         # shutdown step (pending windows whose occurrence is due)
@@ -250,12 +390,16 @@ class WindowScheduler:
     async def _shutdown_step(self, db, window, start):
         snapshot: List[dict] = []
         errors: List[str] = []
-        gpu_instances = getattr(self.lifecycle, "gpu_instances", None) or {}
 
         # claim the window first so it cannot be cancelled/disabled mid-sweep
         crud.update_window_state(
             db, window, status="active", last_start_date=start.date(), last_error=None
         )
+
+        # a model still loading is not in gpu_instances yet and would survive
+        while getattr(self.lifecycle, "loading_keys", None):
+            await asyncio.sleep(self.load_wait_interval)
+        gpu_instances = getattr(self.lifecycle, "gpu_instances", None) or {}
 
         for instance_key, instance_value in list(gpu_instances.items()):
             key = str(instance_key)
