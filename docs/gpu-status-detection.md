@@ -57,7 +57,7 @@ gpu_detection:
 
 The core detection module, responsible for:
 - Running the nvidia-smi command to get GPU information
-- Parsing GPU memory usage and process information
+- Parsing GPU memory usage and process information. Per-process info is read from `nvidia-smi --query-compute-apps=gpu_uuid,pid,process_name,used_memory` (with `--query-gpu=index,uuid` to map UUIDs to indexes); rows with unreported memory (`[N/A]`) are kept with 0 MiB. If the CSV query fails, or in mock mode, it falls back to parsing the nvidia-smi table.
 - Maintaining the GPU-to-model mapping
 - Determining GPU state from the memory threshold
 
