@@ -61,12 +61,39 @@ def render(baseline: str, allocations: list) -> str:
     return "\n".join(lines) + "\n"
 
 
+def fake_uuid(gpu: int) -> str:
+    return f"GPU-00000000-0000-0000-0000-{gpu:012d}"
+
+
+def query(table: str, args: list) -> str:
+    """Answer the CSV queries (noheader,nounits) from the rendered table."""
+    if "--query-gpu=index,uuid" in args:
+        gpus = re.findall(r"^\|\s+(\d+)\s+.+?\s+(?:TCC|WDDM)", table, re.M)
+        return "".join(f"{gpu}, {fake_uuid(int(gpu))}\n" for gpu in gpus)
+    if "--query-compute-apps=gpu_uuid,pid,process_name,used_memory" in args:
+        rows = re.findall(
+            r"^\|\s+(\d+)\s+\S+\s+\S+\s+(\d+)\s+[\w+]+\s+(.+?)\s+(\d+)MiB", table, re.M
+        )
+        return "".join(
+            f"{fake_uuid(int(gpu))}, {pid}, {name}, {mb}\n" for gpu, pid, name, mb in rows
+        )
+    raise ValueError(f"unsupported arguments: {' '.join(args)}")
+
+
 def main() -> int:
     baseline = os.environ.get("NVIDIA_SMI_MOCK_FILE") or ""
     if not os.path.isfile(baseline):
         baseline = str(Path(__file__).with_name("gpu_output.txt"))
-    state_dir = Path(os.environ["MOCK_GPU_STATE_DIR"])
-    sys.stdout.write(render(Path(baseline).read_text(encoding="utf-8"), read_allocations(state_dir)))
+    state_dir = os.environ.get("MOCK_GPU_STATE_DIR")
+    allocations = read_allocations(Path(state_dir)) if state_dir else []
+    output = render(Path(baseline).read_text(encoding="utf-8"), allocations)
+    if sys.argv[1:]:
+        try:
+            output = query(output, sys.argv[1:])
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 2
+    sys.stdout.write(output)
     return 0
 
 

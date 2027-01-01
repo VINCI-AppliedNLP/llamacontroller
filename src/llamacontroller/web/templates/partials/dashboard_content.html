@@ -162,10 +162,16 @@
                                 <p class="text-xs text-gray-500">Memory: {{ hw_gpu.memory_used }}MiB / {{ hw_gpu.memory_total }}MiB</p>
                                 <p class="text-xs text-gray-500">GPU-Util: {{ hw_gpu.gpu_utilization }}%</p>
                                 {% if hw_gpu.process_info %}
-                                    <p class="text-xs text-gray-500 mt-1">PID: {{ hw_gpu.process_info[0].pid }} ({{ hw_gpu.process_info[0].process_name }})</p>
-                                    {% if hw_gpu.process_info[0].user_id %}
-                                    <p class="text-xs text-blue-600 mt-1">👤 User: {{ hw_gpu.process_info[0].user_id }}</p>
-                                    {% endif %}
+                                    <ul class="mt-2 space-y-1">
+                                    {% for proc in hw_gpu.process_info %}
+                                        <li class="text-xs text-gray-600">
+                                            PID {{ proc.pid }} ({{ proc.process_name }}) &middot;
+                                            {{ proc.used_memory }} MiB &middot;
+                                            <span class="text-blue-600">👤 {{ proc.user_id or 'unknown user' }}</span>
+                                        </li>
+                                    {% endfor %}
+                                    </ul>
+                                    <p class="text-xs text-yellow-700 mt-1">Contact the user above to free this GPU.</p>
                                 {% endif %}
                             {% else %}
                                 <p class="text-sm text-gray-400">No Model Loaded</p>

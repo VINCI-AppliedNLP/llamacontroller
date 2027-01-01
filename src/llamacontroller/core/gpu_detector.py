@@ -7,6 +7,7 @@ detection via nvidia-smi and mock mode for testing.
 """
 
 import os
+import shutil
 import subprocess
 import re
 from typing import List, Dict, Optional, Union
@@ -324,6 +325,68 @@ class GpuDetector:
             logger.debug(f"Failed to get user for PID {pid}: {e}")
             return None
 
+    @staticmethod
+    def _run_smi_query(args: List[str]) -> str:
+        """Run nvidia-smi with explicit query arguments and return stdout."""
+        # Without a shell, Windows only finds .exe; which() matches the table call's PATH lookup
+        result = subprocess.run(
+            [shutil.which("nvidia-smi") or "nvidia-smi"] + args,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        return result.stdout
+
+    def parse_compute_apps_csv(self, apps_csv: str, gpus_csv: str) -> List[GpuProcessInfo]:
+        """
+        Parse `--query-compute-apps=gpu_uuid,pid,process_name,used_memory` and
+        `--query-gpu=index,uuid` CSV output (noheader,nounits) into process info.
+        Rows whose memory is not reported (e.g. "[N/A]") are kept with 0 MiB.
+        """
+        import csv
+        from io import StringIO
+
+        uuid_to_index: Dict[str, int] = {}
+        for row in csv.reader(StringIO(gpus_csv), skipinitialspace=True):
+            if len(row) >= 2 and row[0].strip().isdigit():
+                uuid_to_index[row[1].strip()] = int(row[0])
+
+        processes: List[GpuProcessInfo] = []
+        for row in csv.reader(StringIO(apps_csv), skipinitialspace=True):
+            if len(row) < 4 or not row[1].strip().isdigit():
+                continue
+            gpu_index = uuid_to_index.get(row[0].strip())
+            if gpu_index is None:
+                continue
+            pid = int(row[1])
+            mem = row[-1].strip()
+            processes.append(GpuProcessInfo(
+                gpu_index=gpu_index,
+                pid=pid,
+                process_name=",".join(row[2:-1]).strip(),
+                used_memory=int(mem) if mem.isdigit() else 0,
+                user_id=self._get_user_for_pid(pid),
+            ))
+        return processes
+
+    def _query_gpu_processes(self) -> Optional[List[GpuProcessInfo]]:
+        """Query per-process GPU memory via nvidia-smi CSV; None if unavailable."""
+        if self.mock_mode:
+            return None
+        try:
+            apps = self._run_smi_query([
+                "--query-compute-apps=gpu_uuid,pid,process_name,used_memory",
+                "--format=csv,noheader,nounits",
+            ])
+            gpus = self._run_smi_query([
+                "--query-gpu=index,uuid", "--format=csv,noheader,nounits",
+            ])
+            return self.parse_compute_apps_csv(apps, gpus)
+        except Exception as e:
+            logger.debug(f"nvidia-smi process query failed, using table parsing: {e}")
+            return None
+
     def parse_gpu_processes(self, nvidia_smi_output: str) -> List[GpuProcessInfo]:
         """
         Parse GPU process information from nvidia-smi output.
@@ -400,7 +463,9 @@ class GpuDetector:
             
             # Parse GPU info and processes
             gpu_info_list = self.parse_gpu_info(nvidia_smi_output)
-            process_info_list = self.parse_gpu_processes(nvidia_smi_output)
+            process_info_list = self._query_gpu_processes()
+            if process_info_list is None:
+                process_info_list = self.parse_gpu_processes(nvidia_smi_output)
             
             if not gpu_info_list:
                 logger.warning("No GPUs detected, falling back to CPU")

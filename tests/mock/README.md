@@ -23,7 +23,21 @@ $env:MOCK_LLAMA_MEMORY_MB = "22528"              # Memory used per model (MiB, d
 An individual model can set `mock-memory-mb: 30000` in `cli_params` (mock server only; the real
 llama-server does not support this parameter). When a model is loaded on multiple GPUs, memory is
 split evenly. Memory is released automatically after the process exits (including when it is
-force-killed). Behavior is unchanged when `MOCK_GPU_STATE_DIR` is not set.
+force-killed). The process table and memory figures are unchanged when `MOCK_GPU_STATE_DIR` is
+not set.
+
+### CSV queries
+Both fake `nvidia-smi.bat` files also answer the two queries the detector makes when `mock_mode`
+is `false`, in the real `noheader,nounits` format (UUIDs are made up):
+
+```powershell
+nvidia-smi --query-gpu=index,uuid --format=csv,noheader,nounits
+# 0, GPU-00000000-0000-0000-0000-000000000000
+nvidia-smi --query-compute-apps=gpu_uuid,pid,process_name,used_memory --format=csv,noheader,nounits
+# one line per row of the process table
+```
+
+Other `--query-...` arguments exit with an error.
 
 ### scenarios/
 Data files for different test scenarios:

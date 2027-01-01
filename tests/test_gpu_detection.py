@@ -116,5 +116,35 @@ class TestMockGpuDetection:
             assert gpu.memory_used >= 0
             assert gpu.state in [GpuState.IDLE, GpuState.MODEL_LOADED, GpuState.OCCUPIED_BY_OTHERS]
 
+    @pytest.mark.skipif(sys.platform != "win32", reason="the fake nvidia-smi is a .bat")
+    def test_csv_queries_reach_fake_nvidia_smi_on_path(self, tmp_path, monkeypatch):
+        """With mock_mode off, a .bat fake on PATH must answer the CSV queries too."""
+        fake_dir = Path(__file__).parent.parent / "scripts" / "fake_nvidia_smi"
+        monkeypatch.setenv("PATH", f"{fake_dir}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv("MOCK_LLAMA_PYTHON", sys.executable)
+        monkeypatch.setenv("MOCK_GPU_STATE_DIR", str(tmp_path))
+        (tmp_path / "server.json").write_text(
+            json.dumps({"pid": os.getpid(), "gpus": {"1": 4000}}))
+        detector = GpuDetector(mock_mode=False)
+
+        gpus = detector._run_smi_query(
+            ["--query-gpu=index,uuid", "--format=csv,noheader,nounits"])
+        processes = detector._query_gpu_processes()
+
+        assert gpus.splitlines()[1] == "1, GPU-00000000-0000-0000-0000-000000000001"
+        assert len(gpus.splitlines()) == 3
+        assert [(p.gpu_index, p.pid, p.process_name, p.used_memory) for p in processes] == [
+            (1, os.getpid(), "llama-server.exe", 4000)]
+
+    def test_parse_compute_apps_csv_maps_uuid_to_index(self):
+        detector = GpuDetector(mock_mode=True)
+        apps = "GPU-aaa, 4242, C:\\tools\\python.exe, 20480\nGPU-bbb, 99, x.exe, [N/A]\nGPU-zzz, 1, y.exe, 5\n"
+        gpus = "0, GPU-aaa\n1, GPU-bbb\n"
+
+        procs = detector.parse_compute_apps_csv(apps, gpus)
+
+        assert [(p.gpu_index, p.pid, p.used_memory) for p in procs] == [(0, 4242, 20480), (1, 99, 0)]
+        assert procs[0].process_name == "C:\\tools\\python.exe"
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
