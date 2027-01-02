@@ -24,6 +24,15 @@ class GpuDetectionConfig(BaseModel):
     memory_threshold_mb: int = Field(default=30, ge=1, description="Memory threshold in MB to consider GPU occupied")
     mock_mode: bool = Field(default=False, description="Enable mock mode for testing without nvidia-smi")
     mock_data_path: str = Field(default="data/gpu.txt", description="Path to mock nvidia-smi output file")
+    process_snapshot_path: Optional[str] = Field(
+        default=None,
+        description="Path to JSON process snapshot written by the elevated GPU process helper",
+    )
+    process_snapshot_max_age_seconds: int = Field(
+        default=30,
+        ge=1,
+        description="Maximum age in seconds before the process snapshot is treated as stale",
+    )
 
 class LlamaCppConfig(BaseModel):
     """Configuration for llama.cpp executable."""

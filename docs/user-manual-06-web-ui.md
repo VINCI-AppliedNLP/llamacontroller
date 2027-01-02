@@ -13,6 +13,7 @@ LlamaController provides a user-friendly Web UI for managing models, GPUs, token
 - See GPU assignments, port numbers, and memory usage
 - Load, unload, or switch models directly from the dashboard
 - See the [next scheduled shutdown](#dashboard) and its countdown
+- See which processes (PID, name, memory, owning user) are using each GPU, including processes started by other users when the [GPU process helper](gpu-status-detection.md#gpu-process-helper-least-privilege) is configured
 
 ## Loading Models
 

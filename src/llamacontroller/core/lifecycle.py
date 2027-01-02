@@ -76,6 +76,8 @@ class ModelLifecycleManager:
         self.gpu_detector = GpuDetector(
             memory_threshold_mb=gpu_config.memory_threshold_mb,
             mock_mode=gpu_config.mock_mode,
+            process_snapshot_path=gpu_config.process_snapshot_path,
+            process_snapshot_max_age_seconds=gpu_config.process_snapshot_max_age_seconds,
         )
         
         # Initialize process registry

@@ -31,6 +31,8 @@ This section lists common issues and solutions for LlamaController.
 
 - **Symptom:** Model fails to load on selected GPU
 - **Solution:** Confirm CUDA drivers and llama.cpp CUDA support. Check GPU availability and memory.
+- **Symptom:** Dashboard shows a GPU as occupied but the owning user is "unknown user" or missing
+- **Solution:** LlamaController cannot see other users' processes unless run as an administrator. Set up the elevated GPU process helper (`scripts/gpu_process_helper.py`) and set `gpu_detection.process_snapshot_path` (and optionally `process_snapshot_max_age_seconds`, default 30) in `llamacpp-config.yaml`. A stale or missing snapshot is ignored. See [GPU status detection](gpu-status-detection.md#gpu-process-helper-least-privilege).
 
 ## API Authentication Failure
 

@@ -6,13 +6,17 @@ including memory usage and process information. It supports both real GPU
 detection via nvidia-smi and mock mode for testing.
 """
 
+import json
 import os
 import shutil
 import subprocess
 import re
+from datetime import datetime, timezone
 from typing import List, Dict, Optional, Union
 from pathlib import Path
 from dataclasses import dataclass
+
+import psutil
 
 from ..utils.logging import get_logger
 from ..models.gpu import GpuState
@@ -56,16 +60,26 @@ class GpuDetector:
     and determine their status based on memory usage.
     """
     
-    def __init__(self, memory_threshold_mb: int = 30, mock_mode: bool = False):
+    def __init__(
+        self,
+        memory_threshold_mb: int = 30,
+        mock_mode: bool = False,
+        process_snapshot_path: Optional[Union[str, Path]] = None,
+        process_snapshot_max_age_seconds: int = 30,
+    ):
         """
         Initialize GPU detector.
 
         Args:
             memory_threshold_mb: Memory threshold in MB to consider GPU occupied
             mock_mode: Use the fake nvidia-smi in tests/mock instead of the real one
+            process_snapshot_path: JSON snapshot written by scripts/gpu_process_helper.py
+            process_snapshot_max_age_seconds: Older snapshots are ignored
         """
         self.memory_threshold_mb = memory_threshold_mb
         self.mock_mode = mock_mode
+        self.process_snapshot_path = Path(process_snapshot_path) if process_snapshot_path else None
+        self.process_snapshot_max_age_seconds = process_snapshot_max_age_seconds
         self._gpu_model_mapping: Dict[Union[int, str], str] = {}
 
         logger.info(f"GPU Detector initialized: threshold={memory_threshold_mb}MB")
@@ -250,7 +264,8 @@ class GpuDetector:
         Get the user ID running a process by PID using tasklist command.
         
         On Windows, this uses `tasklist /FI "PID eq {pid}" /V` to get the user.
-        The command requires admin privileges to show user IDs for other users' processes.
+        Without elevation tasklist hides other users' names, so fall back to the
+        user logged on to the process's Windows session.
         
         Args:
             pid: Process ID to look up
@@ -277,7 +292,6 @@ class GpuDetector:
         
         try:
             # Use tasklist with /V (verbose) flag to get user information
-            # The command needs to run with admin privileges to see other users' processes
             command = f'tasklist /FI "PID eq {pid}" /V /FO CSV'
             
             logger.debug(f"Running tasklist command for PID {pid}")
@@ -315,6 +329,10 @@ class GpuDetector:
                     logger.debug(f"Found user '{user_name}' for PID {pid}")
                     return user_name
             
+            # Session 0 hosts services under various accounts, with no logged-on user
+            if row and len(row) >= 4 and row[3].isdigit() and int(row[3]) > 0:
+                return self._get_session_user(int(row[3]))
+            
             logger.debug(f"Could not extract user from tasklist output for PID {pid}")
             return None
             
@@ -324,6 +342,46 @@ class GpuDetector:
         except Exception as e:
             logger.debug(f"Failed to get user for PID {pid}: {e}")
             return None
+
+    @staticmethod
+    def _get_session_user(session_id: int) -> Optional[str]:
+        """Get the user logged on to a Windows session; does not need elevation."""
+        import ctypes
+        from ctypes import wintypes
+
+        wts = ctypes.WinDLL("wtsapi32")
+        wts.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+
+        def query(info_class: int) -> str:
+            buf = wintypes.LPWSTR()
+            size = wintypes.DWORD()
+            if not wts.WTSQuerySessionInformationW(
+                None, session_id, info_class, ctypes.byref(buf), ctypes.byref(size)
+            ):
+                return ""
+            try:
+                return buf.value or ""
+            finally:
+                wts.WTSFreeMemory(buf)
+
+        user = query(5)  # WTSUserName
+        if not user:
+            return None
+        domain = query(7)  # WTSDomainName
+        return f"{domain}\\{user}" if domain else user
+
+    @staticmethod
+    def _resolve_process_name(pid: int, name: str) -> str:
+        """
+        Replace the name nvidia-smi could not read (e.g. "[Insufficient Permissions]").
+        psutil can read image names of other users' processes without elevation.
+        """
+        if name and "Insufficient Permissions" not in name and name not in ("N/A", "[N/A]"):
+            return name
+        try:
+            return psutil.Process(pid).name() or name
+        except psutil.Error:
+            return name
 
     @staticmethod
     def _run_smi_query(args: List[str]) -> str:
@@ -364,16 +422,53 @@ class GpuDetector:
             processes.append(GpuProcessInfo(
                 gpu_index=gpu_index,
                 pid=pid,
-                process_name=",".join(row[2:-1]).strip(),
+                process_name=self._resolve_process_name(pid, ",".join(row[2:-1]).strip()),
                 used_memory=int(mem) if mem.isdigit() else 0,
                 user_id=self._get_user_for_pid(pid),
             ))
         return processes
 
+    def _read_process_snapshot(self) -> Optional[List[GpuProcessInfo]]:
+        """Processes from the helper's snapshot; None if not configured, invalid or stale."""
+        path = self.process_snapshot_path
+        if path is None:
+            return None
+        try:
+            snapshot = json.loads(path.read_text(encoding="utf-8"))
+            if snapshot["version"] != 1:
+                raise ValueError(f"unsupported version {snapshot['version']!r}")
+            updated_at = datetime.fromisoformat(snapshot["updated_at"])
+            age = (datetime.now(timezone.utc) - updated_at).total_seconds()
+            if age > self.process_snapshot_max_age_seconds:
+                logger.warning(
+                    f"GPU process snapshot {path} is stale ({age:.0f}s old); "
+                    "is the GPU process helper running?"
+                )
+                return None
+            return [
+                GpuProcessInfo(
+                    gpu_index=int(p["gpu_index"]),
+                    pid=int(p["pid"]),
+                    process_name=str(p["process_name"]),
+                    used_memory=int(p["used_memory"]),
+                    user_id=p.get("user_id"),
+                )
+                for p in snapshot["processes"]
+            ]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            logger.warning(f"Cannot read GPU process snapshot {path}: {e}")
+            return None
+
     def _query_gpu_processes(self) -> Optional[List[GpuProcessInfo]]:
-        """Query per-process GPU memory via nvidia-smi CSV; None if unavailable."""
+        """
+        Per-process GPU memory from the helper snapshot, else nvidia-smi CSV;
+        None if unavailable.
+        """
         if self.mock_mode:
             return None
+        processes = self._read_process_snapshot()
+        if processes is not None:
+            return processes
         try:
             apps = self._run_smi_query([
                 "--query-compute-apps=gpu_uuid,pid,process_name,used_memory",
@@ -426,7 +521,7 @@ class GpuDetector:
             if process_match:
                 gpu_index = int(process_match.group(1))
                 pid = int(process_match.group(2))
-                process_name = process_match.group(3).strip()
+                process_name = self._resolve_process_name(pid, process_match.group(3).strip())
                 used_memory = int(process_match.group(4))
                 
                 # Get user ID for this process
@@ -475,6 +570,12 @@ class GpuDetector:
             gpu_status_list = []
             
             for gpu in gpu_info_list:
+                # Always report processes, regardless of whether a model is loaded
+                gpu_processes = [
+                    p for p in process_info_list
+                    if p.gpu_index == gpu.index
+                ]
+
                 # Check if memory usage exceeds threshold
                 if gpu.memory_used > self.memory_threshold_mb:
                     # Get model name if we know about it
@@ -486,6 +587,7 @@ class GpuDetector:
                             index=gpu.index,
                             state=GpuState.MODEL_LOADED,
                             model_name=model_name,
+                            process_info=gpu_processes if gpu_processes else None,
                             select_enabled=True,
                             memory_used=gpu.memory_used,
                             memory_total=gpu.memory_total,
@@ -493,12 +595,6 @@ class GpuDetector:
                         )
                     else:
                         # Occupied by others
-                        # Get process info for this GPU
-                        gpu_processes = [
-                            p for p in process_info_list 
-                            if p.gpu_index == gpu.index
-                        ]
-                        
                         status = GpuStatus(
                             index=gpu.index,
                             state=GpuState.OCCUPIED_BY_OTHERS,
@@ -518,6 +614,7 @@ class GpuDetector:
                         index=gpu.index,
                         state=GpuState.IDLE,
                         model_name=model_name,
+                        process_info=gpu_processes if gpu_processes else None,
                         select_enabled=True,
                         memory_used=gpu.memory_used,
                         memory_total=gpu.memory_total,

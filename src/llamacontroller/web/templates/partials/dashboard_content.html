@@ -120,6 +120,17 @@
                                         {% endif %}
                                         {% if hw_gpu %}
                                         <p class="text-xs text-gray-500">GPU-Util: {{ hw_gpu.gpu_utilization }}%</p>
+                                        {% if hw_gpu.process_info %}
+                                        <ul class="mt-2 space-y-1">
+                                        {% for proc in hw_gpu.process_info %}
+                                            <li class="text-xs text-gray-600">
+                                                PID {{ proc.pid }} ({{ proc.process_name }}) &middot;
+                                                {{ proc.used_memory }} MiB &middot;
+                                                <span class="text-blue-600">👤 {{ proc.user_id or 'unknown user' }}</span>
+                                            </li>
+                                        {% endfor %}
+                                        </ul>
+                                        {% endif %}
                                         {% endif %}
                                         <form hx-post="/dashboard/unload-model" hx-target="#dashboard-content" hx-disabled-elt="button" class="mt-2">
                                             <input type="hidden" name="instance_key" value="{{ inst_key }}">
@@ -178,6 +189,17 @@
                                 {% if hw_gpu %}
                                     <p class="text-xs text-gray-500">Memory: {{ hw_gpu.memory_used }}MiB / {{ hw_gpu.memory_total }}MiB</p>
                                     <p class="text-xs text-gray-500">GPU-Util: {{ hw_gpu.gpu_utilization }}%</p>
+                                    {% if hw_gpu.process_info %}
+                                    <ul class="mt-2 space-y-1">
+                                    {% for proc in hw_gpu.process_info %}
+                                        <li class="text-xs text-gray-600">
+                                            PID {{ proc.pid }} ({{ proc.process_name }}) &middot;
+                                            {{ proc.used_memory }} MiB &middot;
+                                            <span class="text-blue-600">👤 {{ proc.user_id or 'unknown user' }}</span>
+                                        </li>
+                                    {% endfor %}
+                                    </ul>
+                                    {% endif %}
                                 {% endif %}
                             {% endif %}
                         </div>
