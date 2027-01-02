@@ -1,0 +1,11 @@
+authentication:
+  session_timeout: 3600
+  max_login_attempts: 5
+  lockout_duration: 300
+
+  # Users are created in the database on first run (passwords are hashed).
+  # Change the password before deploying; later changes are made in the web UI.
+  users:
+    - username: "admin"
+      password: "change-me"
+      role: "admin"

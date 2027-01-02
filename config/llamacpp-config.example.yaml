@@ -1,0 +1,29 @@
+llama_cpp:
+  executable_path: "C:\\path\\to\\llama-bin-win-cuda-x64\\llama-server.exe"
+  default_host: "0.0.0.0"
+  default_port: 8080
+
+  # GPU port mapping for multi-GPU support
+  gpu_ports:
+    gpu0: 8081    # Port for GPU 0
+    gpu1: 8088    # Port for GPU 1
+    both: 8081    # Port when using both GPUs (uses GPU 0 port)
+
+  # Optional: API key for llama-server internal authentication.
+  # LlamaController uses it automatically when proxying requests.
+  # Your llama.cpp build must support --api-key; leave as null to disable.
+  api_key: null
+
+  log_level: "info"
+  restart_on_crash: true
+  max_restart_attempts: 3
+  timeout_seconds: 400
+
+  # GPU detection settings
+  gpu_detection:
+    enabled: true
+    memory_threshold_mb: 30  # GPU considered occupied if memory > this threshold
+    mock_mode: false
+    mock_data_path: "tests/mock/gpu_output.txt"
+    process_snapshot_path: "./data/gpu_processes.json"
+    process_snapshot_max_age_seconds: 30
