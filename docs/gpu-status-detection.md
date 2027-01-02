@@ -114,8 +114,10 @@ On a Windows server with GPUs in TCC mode, a non-admin account cannot see other 
 ```yaml
 gpu_detection:
   process_snapshot_path: "C:/ProgramData/LlamaControllerHelper/snapshot/gpu_processes.json"
-  process_snapshot_max_age_seconds: 30
+  process_snapshot_max_age_seconds: 90
 ```
+
+Keep the maximum age at about three times the helper's `--interval` (30 seconds in the task below). If it is not longer than the interval, snapshots regularly count as stale. A longer interval also means a new process can take that long to appear.
 
 Restart the server after changing it. While the snapshot is fresh it is the only source of process information; an empty `processes` list means no GPU processes. If it is missing, invalid, or older than the maximum age, a warning is logged and the server queries `nvidia-smi` itself. GPU memory and utilization always come from the server's own `nvidia-smi` call, and `mock_mode: true` ignores the snapshot.
 
@@ -170,7 +172,7 @@ $python = "D:\conda_envs_jianlins\win_webdev\python.exe"
 $dir = "C:\ProgramData\LlamaControllerHelper"
 
 $action = New-ScheduledTaskAction -Execute $python -WorkingDirectory $dir `
-    -Argument "-I $dir\gpu_process_helper.py --output $dir\snapshot\gpu_processes.json --interval 5"
+    -Argument "-I $dir\gpu_process_helper.py --output $dir\snapshot\gpu_processes.json --interval 30"
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) `
@@ -195,7 +197,7 @@ Run `taskschd.msc` as administrator, choose **Create Task** (not *Create Basic T
 | General | Run with highest privileges | checked |
 | Triggers | New, Begin the task | **At startup** |
 | Actions | Program/script | full path to `python.exe` |
-| Actions | Add arguments | `-I C:\ProgramData\LlamaControllerHelper\gpu_process_helper.py --output C:\ProgramData\LlamaControllerHelper\snapshot\gpu_processes.json --interval 5` |
+| Actions | Add arguments | `-I C:\ProgramData\LlamaControllerHelper\gpu_process_helper.py --output C:\ProgramData\LlamaControllerHelper\snapshot\gpu_processes.json --interval 30` |
 | Actions | Start in | `C:\ProgramData\LlamaControllerHelper` (no quotes) |
 | Conditions | Start the task only if the computer is on AC power | unchecked |
 | Settings | If the task fails, restart every | 1 minute, up to 3 times |
@@ -212,10 +214,10 @@ Click **OK**, then right-click the task and choose **Run**. The trigger only fir
 Get-ScheduledTask -TaskName "llamacontroller-gpu-helper" | Select-Object State   # Running
 $json = "C:\ProgramData\LlamaControllerHelper\snapshot\gpu_processes.json"
 Get-Content $json
-Start-Sleep 10; Get-Content $json   # updated_at has advanced
+Start-Sleep 35; Get-Content $json   # updated_at has advanced
 ```
 
-Restart the LlamaController task, then check that the dashboard and `/api/v1/gpus/status` show process names and users for occupied GPUs. Stopping the helper should produce a staleness warning in the server log after 30 seconds.
+Restart the LlamaController task, then check that the dashboard and `/api/v1/gpus/status` show process names and users for occupied GPUs. Stopping the helper should produce a staleness warning in the server log once the maximum age (90 seconds) has passed.
 
 #### Troubleshooting and maintenance
 
